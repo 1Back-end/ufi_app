@@ -67,7 +67,8 @@ class Prestation extends Model
         'adjusted_at',
         'adjusted_by',
         'is_adjustable',
-        'recommendated_by_me'
+        'recommendated_by_me',
+        'caisse_id'
     ];
 
     protected function casts(): array

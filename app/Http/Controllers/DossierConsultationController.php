@@ -6,9 +6,13 @@ use App\Enums\RendezVousStatus;
 use App\Exports\ConsultantsExport;
 use App\Exports\DossierConsultationExport;
 use App\Exports\DossierConsultationExportSearch;
+use App\Models\Consultant;
 use App\Models\DossierConsultation;
+use App\Models\OpsTbl_Examen_Physique;
 use App\Models\OpsTbl_Motif_consultation;
 use App\Models\OpsTblAntecedent;
+use App\Models\OpsTblEnquete;
+use App\Models\OpsTblRapportConsultation;
 use App\Models\PatientArchive;
 use App\Models\RendezVous;
 use Illuminate\Http\Request;
@@ -38,6 +42,18 @@ class DossierConsultationController extends Controller
 
     public function index(Request $request)
     {
+        $user = auth()->user();
+
+        $hasAll = $user->can('view_all_dossier_consultations');
+        $hasOwn = $user->can('view_own_dossier_consultations');
+        $hasCreated = $user->can('view_created_dossier_consultations');
+
+        if (!$hasAll && !$hasOwn && !$hasCreated) {
+            return response()->json([
+                'message' => 'Accès non autorisé aux dossiers de consultation.'
+            ], 403);
+        }
+
         $perPage = $request->input('limit', 25);
         $page = $request->input('page', 1);
 
@@ -50,13 +66,52 @@ class DossierConsultationController extends Controller
             'rendezVous.consultant:id,nomcomplet,ref',
             'medias',
             'rendezVous.prestation',
-        ])
-            ->when($request->filled('client_id'), function ($q) use ($request) {
-                $q->whereHas('rendezVous', fn($subQ) =>
-                $subQ->where('client_id', $request->input('client_id'))
-                );
-            })
-            ->when($request->filled('consultant_id'), function ($q) use ($request) {
+        ]);
+
+        if (!$hasAll) {
+            $consultantId = $hasOwn
+                ? (Consultant::where('user_id', $user->id)->value('id')
+                    ?? Consultant::where('id', $user->id)->value('id'))
+                : null;
+
+            Log::info('DossierConsultation@index', [
+                'user_id' => $user->id,
+                'has_own' => $hasOwn,
+                'has_created' => $hasCreated,
+                'consultant_id' => $consultantId,
+            ]);
+
+            $query->where(function ($scopeQ) use ($hasOwn, $hasCreated, $consultantId, $user) {
+                $applied = false;
+
+                if ($hasOwn && $consultantId) {
+                    $scopeQ->whereHas('rendezVous', function ($q) use ($consultantId) {
+                        $q->where('consultant_id', $consultantId);
+                    });
+                    $applied = true;
+                }
+
+                if ($hasCreated) {
+                    if ($applied) {
+                        $scopeQ->orWhere('created_by', $user->id);
+                    } else {
+                        $scopeQ->where('created_by', $user->id);
+                    }
+                    $applied = true;
+                }
+
+                if (!$applied) {
+                    $scopeQ->whereRaw('1 = 0');
+                }
+            });
+        }
+
+        $query->when($request->filled('client_id'), function ($q) use ($request) {
+            $q->whereHas('rendezVous', fn($subQ) =>
+            $subQ->where('client_id', $request->input('client_id'))
+            );
+        })
+            ->when($request->filled('consultant_id') && $hasAll, function ($q) use ($request) {
                 $q->whereHas('rendezVous', fn($subQ) =>
                 $subQ->where('consultant_id', $request->input('consultant_id'))
                 );
@@ -360,10 +415,44 @@ class DossierConsultationController extends Controller
 
     public function getPatientLastFolders($clientId): JsonResponse
     {
-        $dossiers = DossierConsultation::whereHas('rendezVous', function ($query) use ($clientId) {
-            $query->where('client_id', $clientId);
-        })
-            ->with(['rendezVous.consultant:id,nomcomplet', 'facture','creator:id,nom_utilisateur','updater:id,nom_utilisateur'])
+        $user = auth()->user();
+
+        $hasAll = $user->can('view_all_dossier_consultations');
+        $hasOwn = $user->can('view_own_dossier_consultations');
+
+        if (!$hasAll && !$hasOwn) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Accès non autorisé aux dossiers de consultation.'
+            ], 403);
+        }
+
+        $consultantId = null;
+
+        if (!$hasAll) {
+            $consultantId = Consultant::where('user_id', $user->id)->value('id')
+                ?? Consultant::where('id', $user->id)->value('id');
+        }
+
+        $query = DossierConsultation::whereHas('rendezVous', function ($q) use ($clientId, $hasAll, $consultantId) {
+            $q->where('client_id', $clientId);
+
+            if (!$hasAll) {
+                if ($consultantId) {
+                    $q->where('consultant_id', $consultantId);
+                } else {
+                    $q->whereRaw('1 = 0');
+                }
+            }
+        });
+
+        $dossiers = $query
+            ->with([
+                'rendezVous.consultant:id,nomcomplet',
+                'facture',
+                'creator:id,nom_utilisateur',
+                'updater:id,nom_utilisateur'
+            ])
             ->latest('created_at')
             ->take(5)
             ->get();
@@ -376,7 +465,36 @@ class DossierConsultationController extends Controller
 
     public function getPatientLastRendezVous($clientId): JsonResponse
     {
-        $rendezVous = RendezVous::where('client_id', $clientId)
+        $user = auth()->user();
+
+        $hasAll = $user->can('view_all_dossier_consultations');
+        $hasOwn = $user->can('view_own_dossier_consultations');
+
+        if (!$hasAll && !$hasOwn) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Accès non autorisé aux rendez-vous.'
+            ], 403);
+        }
+
+        $consultantId = null;
+
+        if (!$hasAll) {
+            $consultantId = Consultant::where('user_id', $user->id)->value('id')
+                ?? Consultant::where('id', $user->id)->value('id');
+        }
+
+        $query = RendezVous::where('client_id', $clientId);
+
+        if (!$hasAll) {
+            if ($consultantId) {
+                $query->where('consultant_id', $consultantId);
+            } else {
+                $query->whereRaw('1 = 0');
+            }
+        }
+
+        $rendezVous = $query
             ->with([
                 'consultant:id,nomcomplet',
                 'createdBy:id,nom_utilisateur'
@@ -393,8 +511,34 @@ class DossierConsultationController extends Controller
 
     public function getPatientLastMotifs($clientId): JsonResponse
     {
-        $motifs = OpsTbl_Motif_consultation::whereHas('dossierConsultation.rendezVous', function ($query) use ($clientId) {
+        $user = auth()->user();
+
+        $hasAll = $user->can('view_all_dossier_consultations');
+        $hasOwn = $user->can('view_own_dossier_consultations');
+
+        if (!$hasAll && !$hasOwn) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Accès non autorisé aux motifs de consultation.'
+            ], 403);
+        }
+
+        $consultantId = null;
+
+        if (!$hasAll) {
+            $consultantId = Consultant::where('user_id', $user->id)->value('id')
+                ?? Consultant::where('id', $user->id)->value('id');
+        }
+        $motifs = OpsTbl_Motif_consultation::whereHas('dossierConsultation.rendezVous', function ($query) use ($clientId, $hasAll, $consultantId) {
             $query->where('client_id', $clientId);
+
+            if (!$hasAll) {
+                if ($consultantId) {
+                    $query->where('consultant_id', $consultantId);
+                } else {
+                    $query->whereRaw('1 = 0');
+                }
+            }
         })
             ->with([
                 'creator:id,nom_utilisateur',
@@ -413,7 +557,38 @@ class DossierConsultationController extends Controller
     }
     public function getPatientLastAntecedents($clientId): JsonResponse
     {
-        $antecedents = OpsTblAntecedent::where('client_id', $clientId)
+        $user = auth()->user();
+
+        $hasAll = $user->can('view_all_dossier_consultations');
+        $hasOwn = $user->can('view_own_dossier_consultations');
+
+        if (!$hasAll && !$hasOwn) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Accès non autorisé aux antécédents du patient.'
+            ], 403);
+        }
+
+        $consultantId = null;
+
+        if (!$hasAll) {
+            $consultantId = Consultant::where('user_id', $user->id)->value('id')
+                ?? Consultant::where('id', $user->id)->value('id');
+        }
+
+        $query = OpsTblAntecedent::where('client_id', $clientId);
+
+        if (!$hasAll) {
+            if ($consultantId) {
+                $query->whereHas('dossierConsultation.rendezVous', function ($q) use ($consultantId) {
+                    $q->where('consultant_id', $consultantId);
+                });
+            } else {
+                $query->whereRaw('1 = 0');
+            }
+        }
+
+        $antecedents = $query
             ->with([
                 'categorie:id,libelle',
                 'sousCategorie:id,libelle',
@@ -426,6 +601,122 @@ class DossierConsultationController extends Controller
         return response()->json([
             'success' => true,
             'data' => $antecedents
+        ]);
+    }
+
+    public function getPatientExamenPhysiqueEtSystemes($clientId): JsonResponse
+    {
+        $user = auth()->user();
+
+        $hasAll = $user->can('view_all_dossier_consultations');
+        $hasOwn = $user->can('view_own_dossier_consultations');
+
+        if (!$hasAll && !$hasOwn) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Accès non autorisé aux examens physiques et examens systèmes.'
+            ], 403);
+        }
+
+        $consultantId = null;
+
+        if (!$hasAll) {
+            $consultantId = Consultant::where('user_id', $user->id)->value('id')
+                ?? Consultant::where('id', $user->id)->value('id');
+        }
+
+        $applyScope = function ($query) use ($clientId, $hasAll, $consultantId) {
+            $query->whereHas('dossierConsultation.rendezVous', function ($q) use ($clientId, $hasAll, $consultantId) {
+                $q->where('client_id', $clientId);
+
+                if (!$hasAll) {
+                    if ($consultantId) {
+                        $q->where('consultant_id', $consultantId);
+                    } else {
+                        $q->whereRaw('1 = 0');
+                    }
+                }
+            });
+        };
+
+        $examensPhysiques = OpsTbl_Examen_Physique::query()
+            ->tap($applyScope)
+            ->with([
+                'categorieExamenPhysique:id,name',
+                'dossierConsultation:id,code',
+                'creator:id,nom_utilisateur',
+                'updater:id,nom_utilisateur',
+            ])
+            ->latest('created_at')
+            ->get();
+
+        $examensSystemes = OpsTblEnquete::query()
+            ->tap($applyScope)
+            ->with([
+                'dossierConsultation:id,code',
+                'creator:id,nom_utilisateur',
+                'updater:id,nom_utilisateur',
+            ])
+            ->latest('created_at')
+            ->get();
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'examens_physiques' => $examensPhysiques,
+                'examens_systemes' => $examensSystemes,
+            ]
+        ]);
+    }
+
+    public function getPatientRapportsConsultation($clientId): JsonResponse
+    {
+        $user = auth()->user();
+
+        $hasAll = $user->can('view_all_dossier_consultations');
+        $hasOwn = $user->can('view_own_dossier_consultations');
+
+        if (!$hasAll && !$hasOwn) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Accès non autorisé aux rapports de consultation.',
+            ], 403);
+        }
+
+        $consultantId = null;
+
+        if (!$hasAll) {
+            $consultantId = Consultant::where('user_id', $user->id)->value('id')
+                ?? Consultant::where('id', $user->id)->value('id');
+        }
+
+        $rapports = OpsTblRapportConsultation::whereHas(
+            'dossierConsultation.rendezVous',
+            function ($query) use ($clientId, $hasAll, $consultantId) {
+                $query->where('client_id', $clientId);
+
+                if (!$hasAll) {
+                    if ($consultantId) {
+                        $query->where('consultant_id', $consultantId);
+                    } else {
+                        $query->whereRaw('1 = 0');
+                    }
+                }
+            }
+        )
+            ->with([
+                'dossierConsultation.rendezVous',
+                'creator',
+                'updater',
+                'misesEnObservation',
+                'ordonnance',
+            ])
+            ->latest('created_at')
+            ->get();
+
+        return response()->json([
+            'success' => true,
+            'data' => $rapports,
         ]);
     }
 

@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Enums\StateFacture;
 use App\Enums\TypePrestation;
+use App\Models\ActivityLogSystem;
 use App\Models\ConsultantPaymentPrestation;
 use App\Models\Facture;
 use App\Models\Prestation;
@@ -676,5 +677,43 @@ class DashboardController extends Controller
 
         $query = Prestation::where('centre_id', $centreId)
             ->whereBetween('created_at', [$startDate, $endDate]);
+    }
+
+
+    /**
+     * @param Request $request
+     * @return JsonResponse
+     *
+     * @permission DashboardController::systemActivityKpi
+     * @permission_desc Suivi des activitées du système
+     */
+    public function systemActivityKpi(Request $request)
+    {
+        $centreId = $request->header('centre');
+        $start = $request->filled('start_date')
+            ? \Carbon\Carbon::parse($request->input('start_date'))->startOfDay()
+            : now()->startOfDay();
+        $end = $request->filled('end_date')
+            ? \Carbon\Carbon::parse($request->input('end_date'))->endOfDay()
+            : now()->endOfDay();
+
+        $query = ActivityLogSystem::query()
+            ->when($centreId, fn ($q) => $q->where('centre_id', $centreId))
+            ->whereBetween('created_at', [$start, $end]);
+
+        return response()->json([
+            'total_activities' => (clone $query)->count(),
+            'by_event' => (clone $query)
+                ->select('event', \Illuminate\Support\Facades\DB::raw('COUNT(*) as total'))
+                ->groupBy('event')
+                ->pluck('total', 'event'),
+            'by_module' => (clone $query)
+                ->select('module', \Illuminate\Support\Facades\DB::raw('COUNT(*) as total'))
+                ->whereNotNull('module')
+                ->groupBy('module')
+                ->orderByDesc('total')
+                ->get(),
+            'recent' => (clone $query)->latest()->limit(20)->get(),
+        ]);
     }
 }

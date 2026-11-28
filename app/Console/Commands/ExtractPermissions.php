@@ -18,6 +18,21 @@ class ExtractPermissions extends Command
 
     protected string $defaultManualModule = 'Autres Modules';
     protected array $manualPermissions = [
+        'view_all_dossier_consultations' => [
+            'description' => 'Afficher tous les dossiers de consultations',
+            'category' => 'Gestion des dossiers de consultations',
+            'modules' => ['Gestion des prestations'],
+        ],
+        'view_own_dossier_consultations' => [
+            'description' => 'Afficher mes dossiers de consultations en tant que médecin',
+            'category' => 'Gestion des dossiers de consultations',
+            'modules' => ['Gestion des prestations'],
+        ],
+        'view_created_dossier_consultations' => [
+            'description' => 'Afficher les dossiers de consultations que j\'ai créés',
+            'category' => 'Gestion des dossiers de consultations',
+            'modules' => ['Gestion des prestations'],
+        ],
         'view_access_for_caisses' => [
             'description' => 'Afficher le menu principal de gestion des caisses',
             'category' => 'Permissions supplémentaires',
@@ -146,7 +161,7 @@ class ExtractPermissions extends Command
         ],
         'ConfigurationsRendezVous' => [
             'description' => 'Afficher le menu principal des rendez vous',
-            'category' => 'Permissions supplémentaires',
+            'category' => 'Gestion des rendez vous',
             'modules' => ['Gestion des prestations','Autres Modules'],
         ],
         'ELC' => [
@@ -185,8 +200,8 @@ class ExtractPermissions extends Command
             'modules' => ['Gestion du laboratoire', 'Autres Modules','Gestion des prestations'],
         ],
         'VIEW_ACCESS_FOR_RENDEZ_VOUS' => [
-            'description' => 'Afficher la liste des actions de module des dossiers patients',
-            'category' => 'Gestion des rapports de consultations',
+            'description' => "Afficher le bouton de traitement des dossiers des patients",
+            'category' => 'Gestion des dossiers de consultations',
             'modules' => ['Gestion des prestations','Autres Modules'],
         ],
         'CANCEL_VALIDATION_FOR_EXAMNS' => [

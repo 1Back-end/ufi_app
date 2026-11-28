@@ -13,6 +13,7 @@ enum StateFacture: int
     case CLIENT = 6;
     case PENDING_CONFIRMATION = 7;
     case SETTLEMENT_PENDING = 8;
+    case PARTIALLY_PAID = 9;
 
      public static function name(self $value): string
      {
@@ -25,6 +26,7 @@ enum StateFacture: int
              self::CLIENT => 'Règlement client associé',
              self::PENDING_CONFIRMATION => 'En attente de confirmation',
              self::SETTLEMENT_PENDING => 'Règlement en attente',
+             self::PARTIALLY_PAID => 'Réglé partiellement',
          };
      }
 

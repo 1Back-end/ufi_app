@@ -14,6 +14,7 @@ use App\Models\Centre;
 use App\Models\Consultant;
 use App\Models\ConsultantDisponibilite;
 use App\Models\DossierConsultation;
+use App\Models\OpsTblRapportConsultation;
 use App\Models\RendezVous;
 use App\Models\Setting;
 use http\Client;
@@ -915,6 +916,37 @@ class RendezVousController extends Controller
             'url' => $filePath,
             'filename' => $fileName,
         ], 200);
+    }
+
+    public function getPatientRapportsConsultation($clientId)
+    {
+        $user = auth()->user();
+
+        $rapports = OpsTblRapportConsultation::with([
+            'dossierConsultation',
+            'creator',
+            'updater',
+            'misesEnObservation',
+            'ordonnance',
+        ])
+            ->whereHas('dossierConsultation', function ($query) use ($clientId, $user) {
+                $query->where('client_id', $clientId);
+
+                if ($user && !$user->can('view_all_dossier_consultations')) {
+                    if ($user->can('view_own_dossier_consultations')) {
+                        $query->where('created_by', $user->id);
+                    } else {
+                        $query->whereRaw('1 = 0');
+                    }
+                }
+            })
+            ->orderByDesc('created_at')
+            ->get();
+
+        return response()->json([
+            'success' => true,
+            'data' => $rapports,
+        ]);
     }
 
 

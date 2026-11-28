@@ -125,9 +125,10 @@ class RegulationController extends Controller
                 'reason' => $reg['reason'] ?? null,
                 'phone' => $reg['phone'] ?? null,
                 'reference' => $reg['reference'] ?? null,
+                'is_client' =>  true,
             ]);
 
-            $sessionElement = \App\Models\SessionElement::create([
+            \App\Models\SessionElement::create([
                 'session_id' => $session->id,
                 'facture_id' => $facture->id,
                 'prestation_id' => $facture->prestation_id,
@@ -192,6 +193,7 @@ class RegulationController extends Controller
             'type' => $request->post('type'),
             'phone' => $request->input('phone'),
             'reference' => $request->input('reference'),
+            'is_client' => true,
         ]);
 
         $sessionElement = SessionElement::where('regulation_id', $regulation->id)
@@ -272,6 +274,7 @@ class RegulationController extends Controller
         ], 202);
     }
 
+
     /**
      * @param Request $request
      * @return JsonResponse
@@ -285,10 +288,16 @@ class RegulationController extends Controller
         $auth = auth()->user();
         $centreId = $request->header('centre');
 
+        if (!$centreId) {
+            return response()->json([
+                'message' => 'Veuillez vous connecter à un centre.'
+            ], 422);
+        }
+
         $request->validate([
             'regulation_method_id' => ['required', 'exists:regulation_methods,id'],
-            'amount' => ['required'],
-            'amount_waiting' => ['required'],
+            'amount' => ['required', 'numeric'],
+            'amount_waiting' => ['required', 'numeric'],
             'client_id' => ['nullable', 'exists:clients,id'],
             'assureur_id' => ['nullable', 'exists:assureurs,id'],
             'start_date' => ['required', 'date'],
@@ -303,7 +312,8 @@ class RegulationController extends Controller
             'facture_ids.*' => ['exists:factures,id'],
             'factures.*.id' => ['required', 'exists:factures,id'],
             'factures.*.items' => ['array'],
-            'factures.*.amount' => ['nullable'],
+            'factures.*.amount' => ['nullable', 'numeric'],
+            'apply_ir' => ['nullable', 'boolean'],
             'total_ir_amount' => ['nullable', 'numeric'],
             'ir_rate' => ['nullable', 'numeric'],
             'apply_tva' => ['nullable', 'boolean'],
@@ -320,7 +330,10 @@ class RegulationController extends Controller
             'factures.*.others_amount_excluded' => ['nullable', 'numeric'],
         ]);
 
-        if (!$request->input('client_id') && !$request->input('assureur_id')) {
+        $clientId = $request->input('client_id');
+        $assureurId = $request->input('assureur_id');
+
+        if (!$clientId && !$assureurId) {
             return response()->json([
                 'message' => 'Veuillez fournir soit un client_id, soit un assureur_id.'
             ], 422);
@@ -328,13 +341,10 @@ class RegulationController extends Controller
 
         DB::beginTransaction();
         try {
-            $clientId = $request->input('client_id');
-            $assureurId = $request->input('assureur_id');
-
             $regulationId = $clientId ?? $assureurId;
             $regulationType = $clientId ? Client::class : Assureur::class;
 
-            SpecialRegulation::create([
+            $specialRegulation = SpecialRegulation::create([
                 'client_id' => $clientId,
                 'assureur_id' => $assureurId,
                 'centre_id' => $centreId,
@@ -348,25 +358,27 @@ class RegulationController extends Controller
                 'number_piece' => $request->input('number_piece'),
                 'date_piece' => $request->input('date_piece'),
                 'date_reception' => $request->input('date_reception'),
-                'apply_ir' => $request->input('apply_ir', false),
+                'apply_ir' => (bool) $request->input('apply_ir', false),
                 'ir_rate' => $request->input('ir_rate', 0),
                 'total_ir_amount' => $request->input('total_ir_amount', 0),
-                'apply_tva' => $request->input('apply_tva', false),
+                'apply_tva' => (bool) $request->input('apply_tva', false),
                 'tva_rate' => $request->input('tva_rate', 0),
                 'total_tva_amount' => $request->input('total_tva_amount', 0),
                 'others_amount_excluded' => $request->input('others_amount_excluded', 0),
                 'net_to_pay' => $request->input('net_to_pay', 0),
+                'regulated_at' => now(),
+                'status' => 'validated',
             ]);
 
             if ($assureurId) {
-                $existing = FacturationAssurance::where('assurance_id', $assureurId)
-                    ->where(function ($q) use ($request) {
-                        $start = \Carbon\Carbon::parse($request->start_date)->format('Y-m-d H:i:s');
-                        $end = \Carbon\Carbon::parse($request->end_date)->format('Y-m-d H:i:s');
+                $start = \Carbon\Carbon::parse($request->input('start_date'))->format('Y-m-d H:i:s');
+                $end = \Carbon\Carbon::parse($request->input('end_date'))->format('Y-m-d H:i:s');
 
+                $existing = FacturationAssurance::where('assurance_id', $assureurId)
+                    ->where(function ($q) use ($start, $end) {
                         $q->whereBetween('start_date', [$start, $end])
                             ->orWhereBetween('end_date', [$start, $end])
-                            ->orWhere(function($q2) use ($start, $end) {
+                            ->orWhere(function ($q2) use ($start, $end) {
                                 $q2->where('start_date', '<=', $start)
                                     ->where('end_date', '>=', $end);
                             });
@@ -374,25 +386,29 @@ class RegulationController extends Controller
                     ->exists();
 
                 if ($existing) {
-                    \Log::info('Facturation déjà existante pour cette période, ignorée.');
+                    \Log::info('Facturation déjà existante pour cette période, ignorée.', [
+                        'assurance_id' => $assureurId,
+                        'start_date' => $start,
+                        'end_date' => $end,
+                    ]);
+                } else {
+                    FacturationAssurance::create([
+                        'start_date' => $start,
+                        'end_date' => $end,
+                        'assurance' => Assureur::class,
+                        'facture_number' => $request->input('number_piece'),
+                        'amount' => $request->input('amount'),
+                        'price_after_application_hr' => $request->input('total_ir_amount'),
+                        'price_after_application_tva' => $request->input('total_tva_amount') ?? 0,
+                        'net_to_pay' => $request->input('net_to_pay'),
+                        'created_by' => $auth?->id,
+                        'updated_by' => $auth?->id,
+                        'assurance_id' => $assureurId,
+                    ]);
                 }
-
-                FacturationAssurance::create([
-                    'start_date' => \Carbon\Carbon::parse($request->input('start_date'))->format('Y-m-d H:i:s'),
-                    'end_date' => \Carbon\Carbon::parse($request->input('end_date'))->format('Y-m-d H:i:s'),
-                    'assurance' => Assureur::class,
-                    'facture_number' => $request->input('number_piece'),
-                    'amount' => $request->input('amount'),
-                    'price_after_application_hr' => $request->input('total_ir_amount'),
-                    'price_after_application_tva' => $request->input('total_tva_amount') ?? 0,
-                    'net_to_pay' => $request->input('net_to_pay'),
-                    'created_by' => $auth->id,
-                    'updated_by' => $auth->id,
-                    'assurance_id' => $assureurId,
-                ]);
             }
 
-            if ($request->input('allFacture')) {
+            if ($request->boolean('allFacture')) {
                 $prestations = Prestation::filterInProgress(
                     startDate: $request->input('start_date'),
                     endDate: $request->input('end_date'),
@@ -401,14 +417,20 @@ class RegulationController extends Controller
                 )->get();
 
                 $processedFactures = [];
+                $excludedIds = $request->input('facture_ids', []);
 
                 foreach ($prestations as $prestation) {
                     $facture = $prestation->factures()
                         ->where('factures.type', 2)
-                        ->where('factures.state', StateFacture::IN_PROGRESS->value)
+                        ->whereIn('factures.state', [
+                            StateFacture::IN_PROGRESS->value,
+                            StateFacture::PARTIALLY_PAID->value,
+                            StateFacture::ASSURANCE->value,
+                            StateFacture::CLIENT->value,
+                        ])
                         ->first();
 
-                    if (!$facture || in_array($facture->id, $request->input('facture_ids', [])) || isset($processedFactures[$facture->id])) {
+                    if (!$facture || in_array($facture->id, $excludedIds) || isset($processedFactures[$facture->id])) {
                         continue;
                     }
 
@@ -423,61 +445,26 @@ class RegulationController extends Controller
                 $facture = Facture::find($factureData['id'] ?? null);
 
                 if (!$facture) {
-                    \Log::warning("Facture introuvable ou ID manquant: " . json_encode($factureData));
+                    \Log::warning('Facture introuvable ou ID manquant: ' . json_encode($factureData));
                     continue;
                 }
 
-                $this->validatedFacture($facture, true);
-
-                $amountFacture = $factureData['amount'] ?? $facture->amount_client ?? $facture->amount_pc ?? 0;
-
-                $facture->regulations()->create([
-                    'regulation_method_id' => $request->input('regulation_method_id'),
-                    'amount' => $amountFacture,
-                    'date' => now(),
-                    'type' => 2,
-                    'comment' => $request->input('comment'),
-                    'particular' => true,
-                    'centre_id' => $centreId,
-                ]);
-
-                $amountPaid = $factureData['amount_paid'] ?? 0;
-                $facture->update(array_merge([
-                    'state' => $assureurId ? StateFacture::ASSURANCE->value : StateFacture::CLIENT->value,
-                    'regulated_at' => now(),
-                    'is_regulated' => true,
-                    'regulated' => 2,
-                    'contentieux' => $amountPaid != ($facture->amount_client ?? $facture->amount_pc),
-                ], [
-                    'amount_prorate' => $factureData['amount_prorate'] ?? 0,
-                    'amount_contested' => $factureData['amount_contested'] ?? 0,
-                    'amount_paid' => $factureData['amount_paid'] ?? 0,
-                    'amount_ir' => $factureData['amount_ir'] ?? 0,
-                    'amount_received' => $factureData['amount_received'] ?? 0,
-                    'others_amount_excluded' => $factureData['others_amount_excluded'] ?? 0,
-                ]));
-
-                foreach ($factureData['items'] ?? [] as $item) {
-                    $amount = ($item['amount'] ?? 0) * 100;
-
-                    $relation = match ($facture->prestation->type) {
-                        TypePrestation::ACTES => $facture->prestation->actes(),
-                        TypePrestation::CONSULTATIONS => $facture->prestation->consultations(),
-                        TypePrestation::SOINS => $facture->prestation->soins(),
-                        TypePrestation::LABORATOIR => $facture->prestation->examens(),
-                        TypePrestation::PRODUITS => $facture->prestation->products(),
-                        TypePrestation::HOSPITALISATION => $facture->prestation->hospitalisations(),
-                        default => null,
-                    };
-
-                    if ($relation) {
-                        $relation->updateExistingPivot($item['id'], [
-                            'amount_regulate' => $amount
-                        ]);
-                    }
-                }
+                $this->applySpecialRegulationToFacture(
+                    facture: $facture,
+                    factureData: $factureData,
+                    request: $request,
+                    centreId: $centreId,
+                    clientId: $clientId,
+                    assureurId: $assureurId,
+                    specialRegulationId: $specialRegulation->id
+                );
             }
 
+            DB::commit();
+
+            return response()->json([
+                'message' => 'Enregistrement effectué avec succès'
+            ], 201);
         } catch (\Exception $e) {
             DB::rollBack();
             \Log::error('Erreur SpecialRegulation: ' . $e->getMessage() . ' sur la ligne ' . $e->getLine());
@@ -485,12 +472,100 @@ class RegulationController extends Controller
                 'message' => $e->getMessage()
             ], $e->getCode() === 0 ? Response::HTTP_INTERNAL_SERVER_ERROR : Response::HTTP_BAD_REQUEST);
         }
+    }
 
-        DB::commit();
+    protected function applySpecialRegulationToFacture(
+        Facture $facture,
+        array $factureData,
+        Request $request,
+                $centreId,
+                $clientId,
+                $assureurId,
+        ?int $specialRegulationId = null
+    ): void {
+        $amountContested = (float) ($factureData['amount_contested'] ?? 0);
+        $amountExcluded = (float) ($factureData['others_amount_excluded'] ?? 0);
+        $amountReceived = (float) ($factureData['amount_received'] ?? 0);
+        $amountPaidInput = (float) ($factureData['amount_paid'] ?? $amountReceived);
 
-        return response()->json([
-            'message' => 'Enregistrement effectué avec succès'
-        ], 201);
+        $isAssurance = !empty($assureurId) || !empty($facture->assureur_id) || ((int) ($facture->type ?? 0) === 2);
+        $isClientAssoci = !empty($clientId) || !empty($facture->prestation?->payable_by);
+        $isClient = !$isAssurance && !$isClientAssoci;
+
+        $regulationAmountCentimes = (int) round($amountReceived);
+
+        $facture->regulations()->create([
+            'regulation_method_id' => $request->input('regulation_method_id'),
+            'amount' => $regulationAmountCentimes,
+            'date' => now(),
+            'type' => $isAssurance ? 2 : 1,
+            'comment' => $request->input('comment'),
+            'particular' => true,
+            'centre_id' => $centreId,
+            'is_for_assurance' => $isAssurance,
+            'is_for_client' => $isClient,
+            'is_for_client_associ' => $isClientAssoci,
+        ]);
+
+        $totalPayeEnBase = (float) ($facture->regulations()
+                ->where('regulations.state', '!=', StatusRegulation::CANCELLED->value)
+                ->sum('regulations.amount') / 100);
+
+        $totalPayeFacture = $totalPayeEnBase > 0
+            ? $totalPayeEnBase
+            : ((float) ($facture->amount_paid ?? 0)) + $amountPaidInput;
+
+        $montantAttendu = $isAssurance
+            ? (float) ($facture->amount_pc ?? 0)
+            : (float) ($facture->amount ?? 0);
+
+        $isFullyPaid = $montantAttendu > 0 && ($totalPayeFacture + 0.01 >= $montantAttendu);
+
+        $regulatedValue = $isFullyPaid ? 2 : StateFacture::PARTIALLY_PAID->value;
+
+        $previousAmountPc = $facture->previous_amount_pc ?? $facture->amount_pc;
+
+        $facture->update([
+            'special_regulation_id' => $specialRegulationId ?? $facture->special_regulation_id,
+            'previous_amount_pc' => $previousAmountPc,
+            'state' => $isAssurance ? 5 : 6,
+            'regulated_at' => now(),
+            'is_regulated' => true,
+            'regulated' => $regulatedValue,
+            'contentieux' => !$isFullyPaid || $amountContested > 0,
+            'amount_prorate' => $factureData['amount_prorate'] ?? 0,
+            'amount_contested' => $amountContested,
+            'amount_paid' => $totalPayeFacture,
+            'amount_ir' => $factureData['amount_ir'] ?? 0,
+            'amount_received' => $amountReceived,
+            'others_amount_excluded' => $amountExcluded,
+        ]);
+
+        if ($facture->prestation) {
+            $facture->prestation->update([
+                'regulated' => $regulatedValue,
+            ]);
+        }
+
+        foreach ($factureData['items'] ?? [] as $item) {
+            $amount = ($item['amount'] ?? 0) * 100;
+
+            $relation = match ($facture->prestation?->type) {
+                TypePrestation::ACTES => $facture->prestation->actes(),
+                TypePrestation::CONSULTATIONS => $facture->prestation->consultations(),
+                TypePrestation::SOINS => $facture->prestation->soins(),
+                TypePrestation::LABORATOIR => $facture->prestation->examens(),
+                TypePrestation::PRODUITS => $facture->prestation->products(),
+                TypePrestation::HOSPITALISATION => $facture->prestation->hospitalisations(),
+                default => null,
+            };
+
+            if ($relation) {
+                $relation->updateExistingPivot($item['id'], [
+                    'amount_regulate' => $amount
+                ]);
+            }
+        }
     }
 
 
@@ -675,19 +750,22 @@ class RegulationController extends Controller
      */
     protected function validatedFacture(Facture $facture, bool $forcePaid = false, bool $update = false)
     {
-        $auth = auth()->user();
-        if ($facture->state == StateFacture::PAID && !$update) {
+        if ($facture->state?->value === StateFacture::PAID->value && !$update) {
             return;
         }
 
         if ($forcePaid) {
             $facture->update([
-                'state' => StateFacture::PAID,
+                'state' => StateFacture::PAID->value,
+                'is_regulated' => true,
+                'regulated' => 2,
+                'regulated_at' => $facture->regulated_at ?? now(),
             ]);
 
-            $facture->prestation()->update([
+            $facture->prestation()?->update([
                 'regulated' => 2,
             ]);
+
             return;
         }
 
@@ -695,27 +773,34 @@ class RegulationController extends Controller
             ->where('regulations.state', '!=', StatusRegulation::CANCELLED->value)
             ->sum('regulations.amount');
 
-        $amountValidate = ($amount / 100) == $facture->amount_client + $facture->amount_pc;
-        $facture->update([
-            'state' => $amountValidate ? StateFacture::PAID : StateFacture::IN_PROGRESS
-        ]);
+        $totalRegle = (float) ($amount / 100);
 
-        $facture->update([
-            'state' => $amountValidate
-                ? StateFacture::PAID
-                : StateFacture::IN_PROGRESS
-        ]);
+        $partAssurance = (float) ($facture->previous_amount_pc ?? $facture->amount_pc ?? 0);
+        $partClient = (float) ($facture->amount_client ?? 0);
+        $montantFacture = (float) ($facture->amount ?? 0);
 
-        if ($amountValidate) {
-            $facture->prestation()->update([
-                'regulated' => 2,
-            ]);
+        $totalAttendu = max($partAssurance + $partClient, $montantFacture);
+
+        if ($totalAttendu > 0 && $totalRegle >= $totalAttendu) {
+            $newStateValue = StateFacture::PAID->value;
+            $regulatedFlag = 2;
         } else {
-            $facture->prestation()->update([
-                'regulated' => 1,
-            ]);
+            $newStateValue = StateFacture::PARTIALLY_PAID->value;
+            $regulatedFlag = StateFacture::PARTIALLY_PAID->value;
         }
 
+        $isPaid = $newStateValue === StateFacture::PAID->value;
+
+        $facture->update([
+            'state' => $newStateValue,
+            'is_regulated' => $isPaid,
+            'regulated' => $regulatedFlag,
+            'regulated_at' => now(),
+        ]);
+
+        $facture->prestation()?->update([
+            'regulated' => $regulatedFlag,
+        ]);
     }
 
     /**

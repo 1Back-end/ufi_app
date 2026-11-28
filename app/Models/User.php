@@ -70,6 +70,11 @@ class User extends Authenticatable
         return $this->hasOne(Client::class, 'user_id');
     }
 
+    public function consultant()
+    {
+        return $this->hasOne(Consultant::class, 'user_id', 'id');
+    }
+
     public function createRoles(): HasMany
     {
         return $this->hasMany(Role::class, 'created_by');

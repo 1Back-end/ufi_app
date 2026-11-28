@@ -29,6 +29,9 @@ class Regulation extends Model
         'phone',
         'centre_id',
         'reference',
+        'is_for_assurance',
+        'is_for_client',
+        'is_for_client_associ',
     ];
 
     protected function casts(): array

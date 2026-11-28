@@ -46,7 +46,15 @@ class Facture extends Model
         'payable_by_file_url',
         'amount_insurance',
         'amount_insured',
-        'description'
+        'previous_amount_pc',
+        'description',
+        'motif_contentieux',
+        'motif_contentieux_at',
+        'motif_contentieux_by',
+        'reset_validation_motif',
+        'reset_validation_at',
+        'reset_validation_by',
+        'special_regulation_id'
     ];
 
     protected function casts(): array
@@ -169,5 +177,17 @@ class Facture extends Model
     public function adjustedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'adjusted_by');
+    }
+    public function motif_contentieux_by(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'motif_contentieux_by');
+    }
+    public function reset_validation_by()
+    {
+        return $this->belongsTo(User::class, 'reset_validation_by');
+    }
+    public function special_regulation()
+    {
+        return $this->belongsTo(SpecialRegulation::class, 'special_regulation_id');
     }
 }

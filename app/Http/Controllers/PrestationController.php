@@ -6,6 +6,7 @@ use App\Enums\AppointmentDuration;
 use App\Enums\RendezVousType;
 use App\Enums\StateExamen;
 use App\Enums\StateFacture;
+use App\Enums\StatusRegulation;
 use App\Enums\TypePrestation;
 use App\Enums\TypeRegulation;
 use App\Enums\TypeVisitePrestation;
@@ -713,7 +714,7 @@ class PrestationController extends Controller
             }
         }
 
-
+        $request->attributes->set('caisse', $caisse);
         return $centre;
     }
 
@@ -777,7 +778,12 @@ class PrestationController extends Controller
             return $centre;
         }
 
-        $data = array_merge($request->validated(), ['centre_id' => $centre]);
+        $caisse = $request->attributes->get('caisse');
+
+        $data = array_merge($request->validated(), [
+            'centre_id' => $centre,
+            'caisse_id' => $caisse?->id,
+        ]);
 
         if (!empty($data['client_id'])) {
             $checkPending = $this->checkClientHasPendingPrestation($data['client_id'], $centre);
@@ -929,6 +935,7 @@ class PrestationController extends Controller
         if ($centre instanceof \Illuminate\Http\JsonResponse) {
             return $centre;
         }
+        $caisse = $request->attributes->get('caisse');
 
         $freshPrestation = Prestation::find($prestation->id);
 
@@ -936,7 +943,11 @@ class PrestationController extends Controller
             ? $freshPrestation->type->value
             : $freshPrestation->type;
 
-        if ($typeValue == TypePrestation::LABORATOIR->value && $freshPrestation->state_examen > 2) {
+        if (
+            $typeValue == TypePrestation::LABORATOIR->value &&
+            $freshPrestation->state_examen > 2 &&
+            $freshPrestation->state_examen !== 12
+        ) {
             return response()->json([
                 'message' => __("Impossible de modifier cette prestation car certains examens de laboratoire ont déjà été validés ou traités !")
             ], Response::HTTP_FORBIDDEN);
@@ -951,6 +962,7 @@ class PrestationController extends Controller
             $data = $request->validated();
             $data['centre_id'] = $centre;
             $data['updated_by'] = $auth->id ?? null;
+            $data['caisse_id'] = $caisse?->id ?? $prestation->caisse_id;
             if ($prestation->recommended_by_doctor) {
                 $data['is_updated'] = true;
             }
@@ -990,7 +1002,6 @@ class PrestationController extends Controller
                 save_facture($prestation, $prestation->centre->id, 2);
             }
 
-            // Save File for associate client !
             if (isset($data['payable_by']) && $data['payable_by'] && $request->file('payable_by_file')) {
                 upload_media(
                     model: $prestation,
@@ -1158,8 +1169,7 @@ class PrestationController extends Controller
 
         $factureFilter = function ($q) use ($startDate, $endDate) {
             $q->where('factures.type', 2)
-                ->where('factures.regulated', 2)
-                ->where('factures.is_regulated', true)
+                ->whereIn('factures.regulated', [9, 2])
                 ->where('factures.state', StateFacture::ASSURANCE->value)
                 ->whereBetween('factures.regulated_at', [$startDate, $endDate])
                 ->orderBy('factures.regulated_at', 'asc');
@@ -1212,8 +1222,7 @@ class PrestationController extends Controller
         $totalAmount = DB::table('factures')
             ->join('prestations', 'factures.prestation_id', '=', 'prestations.id')
             ->where('factures.type', 2)
-            ->where('factures.regulated', 2)
-            ->where('factures.is_regulated', true)
+            ->whereIn('factures.regulated', [9, 2])
             ->where('factures.state', StateFacture::ASSURANCE->value)
             ->whereBetween('factures.regulated_at', [$startDate, $endDate])
             ->where('prestations.centre_id', $request->header('centre'))
@@ -1223,6 +1232,7 @@ class PrestationController extends Controller
             })
             ->selectRaw("SUM(factures.$column) / 100 as total")
             ->value('total');
+
 
         return response()->json([
             'prestations' => $prestations,
@@ -1923,7 +1933,9 @@ class PrestationController extends Controller
         }
 
         if (isset($data['payable_by']) && $data['payable_by']) {
-            $data['regulated'] = $data['payable_by'] ? 1 : 0;
+            $data['regulated'] = 1;
+        } elseif ($priseCharge) {
+            $data['regulated'] = 8;
         } else {
             $data['regulated'] = $amount == ($amount_remise + $amount_pc) ? 8 : 0;
         }
@@ -3037,12 +3049,6 @@ class PrestationController extends Controller
         $startDate = Carbon::parse($request->input("start_date"))->startOfDay();
         $endDate = Carbon::parse($request->input("end_date"))->endOfDay();
 
-        \Log::info('PrintFactureAssurancePaid - Dates reçues', [
-            'raw_start_date' => $request->input('start_date'),
-            'raw_end_date' => $request->input('end_date'),
-            'parsed_start_date' => $startDate->toDateTimeString(),
-            'parsed_end_date' => $endDate->toDateTimeString(),
-        ]);
 
         $fileName = strtoupper('FACTURE-REGLE-DE-' . $assurance->nom . '-' . $startDate->format('d-m-Y') . '-' . $endDate->format('d-m-Y') . '.pdf');
 
@@ -3073,11 +3079,21 @@ class PrestationController extends Controller
             });
         });
 
-        $specialRegulation = SpecialRegulation::where('assureur_id', $assurance->id)
-            ->where('centre_id', $centre->id)
-            ->whereDate('start_date', $request->input('start_date'))
-            ->whereDate('end_date', $request->input('end_date'))
+        $specialRegulationId = $factures->pluck('special_regulation_id')->filter()->first();
+
+        $specialRegulation = SpecialRegulation::with('regulationMethod')
+            ->when($specialRegulationId, function ($q) use ($specialRegulationId) {
+                $q->where('id', $specialRegulationId);
+            }, function ($q) use ($assurance, $centre, $startDate, $endDate) {
+                $q->where('assureur_id', $assurance->id)
+                    ->where('centre_id', $centre->id)
+                    ->where('status', 'validated')
+                    ->whereDate('start_date', '<=', $endDate->toDateString())
+                    ->whereDate('end_date', '>=', $startDate->toDateString())
+                    ->latest('id');
+            })
             ->first();
+
 
         $centre = Centre::find($request->header('centre'));
         $factureAssurance = FactureAssuranceByCentre::where('centre_id', $centre->id)->first();
@@ -3101,6 +3117,8 @@ class PrestationController extends Controller
             'specialRegulation' => $specialRegulation,
         ];
 
+        Log::info($specialRegulation);
+
         try {
             save_browser_shot_pdf(
                 view: 'pdfs.facture-assurance-paid.facture-assurance-paid',
@@ -3108,7 +3126,7 @@ class PrestationController extends Controller
                 folderPath: $folderPath,
                 path: $filePath,
                 footer: $footer,
-                margins: [15, 10, 15, 10]
+                margins: [5, 5, 5, 5]
             );
         } catch (CouldNotTakeBrowsershot | Throwable $e) {
             Log::error($e->getMessage());
@@ -3271,6 +3289,146 @@ class PrestationController extends Controller
             return response()->json([
                 'message' => 'Erreur lors de l\'ajustement : ' . $e->getMessage()
             ], Response::HTTP_INTERNAL_SERVER_ERROR);
+        }
+    }
+
+
+
+    /**
+     * @param Request $request
+     * @return JsonResponse
+     *
+     * @permission PrestationController::saveMotifContentieux
+     * @permission_desc Enregistrer le motif de contentieux et ajuster les factures d'assurance en fonction de la prise en charge
+     */
+    public function saveMotifContentieux(Request $request)
+    {
+        $validated = $request->validate([
+            'facture_ids' => ['required', 'array', 'min:1'],
+            'facture_ids.*' => ['integer', 'exists:factures,id'],
+            'motif_contentieux' => ['required', 'string', 'max:255'],
+        ]);
+
+        DB::beginTransaction();
+        try {
+            Facture::whereIn('id', $validated['facture_ids'])->update([
+                'motif_contentieux' => $validated['motif_contentieux'],
+                'motif_contentieux_at' => now(),
+                'motif_contentieux_by' => auth()->id(),
+                'contentieux' => true,
+            ]);
+
+            DB::commit();
+
+            return response()->json([
+                'message' => 'Motif de contentieux enregistré avec succès.',
+            ], 200);
+        } catch (\Exception $e) {
+            DB::rollBack();
+            \Log::error('Erreur enregistrement motif contentieux: ' . $e->getMessage());
+
+            return response()->json([
+                'message' => 'Erreur lors de l\'enregistrement du motif.',
+            ], 500);
+        }
+    }
+
+    /**
+     * @param Request $request
+     * @return JsonResponse
+     *
+     * @permission PrestationController::resetValidationFactures
+     * @permission_desc Réinitialiser la validation des factures et recalculer le statut de règlement de la prestation
+     */
+    public function resetValidationFactures(Request $request)
+    {
+        $validated = $request->validate([
+            'facture_ids' => ['required', 'array', 'min:1'],
+            'facture_ids.*' => ['integer', 'exists:factures,id'],
+            'motif' => ['required', 'string', 'max:255'],
+        ]);
+
+        DB::beginTransaction();
+        try {
+            $factures = Facture::with('prestation.prestationables')
+                ->whereIn('id', $validated['facture_ids'])
+                ->get();
+
+            $now = now();
+            $userId = auth()->id();
+
+            foreach ($factures as $facture) {
+                $restoredAmountPc = $facture->previous_amount_pc ?? $facture->amount_pc;
+                $specialRegulationId = $facture->special_regulation_id;
+
+                if ($specialRegulationId) {
+                    SpecialRegulation::where('id', $specialRegulationId)
+                        ->update(['status' => 'failed']);
+                }
+
+                $facture->regulations()
+                    ->where('is_for_assurance', true)
+                    ->delete();
+
+                $facture->regulations()
+                    ->where('is_for_assurance', true)
+                    ->delete();
+
+                $remainingPaid = (float) ($facture->regulations()
+                        ->where('regulations.state', '!=', StatusRegulation::CANCELLED->value)
+                        ->sum('regulations.amount') / 100);
+
+                $facture->update([
+                    'reset_validation_motif' => $validated['motif'],
+                    'reset_validation_at' => $now,
+                    'reset_validation_by' => $userId,
+                    'is_regulated' => false,
+                    'regulated' => 0,
+                    'state' => 2,
+                    'regulated_at' => null,
+                    'amount_pc' => $restoredAmountPc,
+                    'previous_amount_pc' => null,
+                    'amount_contested' => 0,
+                    'amount_paid' => 0,
+                    'amount_ir' => 0,
+                    'amount_received' => 0,
+                    'amount_prorate' => 0,
+                    'others_amount_excluded' => 0,
+                    'special_regulation_id' => null
+                ]);
+
+                if ($facture->prestation) {
+                    $hasActiveRegulation = $facture->regulations()
+                        ->where('regulations.state', '!=', StatusRegulation::CANCELLED->value)
+                        ->exists();
+
+                    $prestationRegulatedState = $hasActiveRegulation
+                        ? StateFacture::PARTIALLY_PAID->value
+                        : StateFacture::SETTLEMENT_PENDING->value;
+
+                    $facture->prestation->update([
+                        'regulated' => $prestationRegulatedState,
+                    ]);
+
+                    $facture->prestation->prestationables()->update([
+                        'amount_prorate' => 0,
+                        'amount_contested' => 0,
+                    ]);
+                }
+            }
+
+            DB::commit();
+
+            return response()->json([
+                'message' => 'Validation réinitialisée avec succès.',
+            ], 200);
+        } catch (\Exception $e) {
+            DB::rollBack();
+            \Log::error('Erreur réinitialisation validation factures: ' . $e->getMessage());
+
+            return response()->json([
+                'message' => 'Erreur lors de la réinitialisation de la validation.',
+            ], 500);
         }
     }
 

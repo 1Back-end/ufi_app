@@ -54,23 +54,24 @@ class OpsTblAntecedent extends Model
     {
         return $this->belongsTo(User::class, 'updated_by');
     }
-
+    public function dossierConsultation(): BelongsTo
+    {
+        return $this->belongsTo(DossierConsultation::class, 'dossier_consultation_id');
+    }
     protected static function boot()
     {
         parent::boot();
 
         static::creating(function ($model) {
-            $year = now()->format('Y');
-            $today = now()->format('Ymd');
+            if (!empty($model->code)) {
+                return;
+            }
 
-            $lastRecord = self::whereYear('created_at', $year)
-                ->orderBy('id', 'desc')
-                ->first();
+            do {
+                $code = 'ANTCD' . str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+            } while (self::where('code', $code)->exists());
 
-            $sequence = $lastRecord ? intval(substr($lastRecord->code, 4, 3)) + 1 : 1;
-            $formattedSequence = str_pad($sequence, 3, '0', STR_PAD_LEFT);
-
-            $model->code = '#' . $formattedSequence  . $today;
+            $model->code = $code;
         });
     }
 }

@@ -31,7 +31,9 @@ class SpecialRegulation extends Model
         'total_tva_amount',
         'others_amount_excluded',
         'net_to_pay',
-        'client_id'
+        'client_id',
+        'regulated_at',
+        'status'
     ];
 
     protected function casts(): array

@@ -93,16 +93,16 @@ class RendezVous extends Model
     {
         parent::boot();
 
-        static::creating(function ($rendezVous) {
-            $year = now()->format('Y');
-            $today = now()->format('Ymd');
-            $count = self::whereYear('created_at', $year)
-                ->lockForUpdate()
-                ->count();
+        static::creating(function ($model) {
+            if (!empty($model->code)) {
+                return;
+            }
 
-            $sequence = $count + 1;
-            $formattedSequence = str_pad($sequence, 3, '0', STR_PAD_LEFT);
-            $rendezVous->code = '#' . $formattedSequence . $today;
+            do {
+                $code = 'RDV' . str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+            } while (self::where('code', $code)->exists());
+
+            $model->code = $code;
         });
     }
 

@@ -108,7 +108,7 @@ Route::middleware(['activity'])->group(function () {
     require __DIR__ . '/authorization.php';
     require __DIR__ . '/admin.php';
 
-    Route::middleware(['auth:sanctum', 'user.change_password', 'check.permission'])->group(function () {
+    Route::middleware(['auth:sanctum','log.activity', 'user.change_password', 'check.permission'])->group(function () {
 
         Route::apiResource("archives_patients", PatientArchiveController::class);
         Route::apiResource('proforma', ProformaController::class);
@@ -263,7 +263,8 @@ Route::middleware(['activity'])->group(function () {
         Route::post('/ignore-factures', [RegulationController::class, 'ignoreFacture']);
         Route::post('/print-facture-assurance', [PrestationController::class, 'printFactureAssurance']);
         Route::post('/print-facture-assurance-paid', [PrestationController::class, 'printFactureAssurancePaid']);
-
+        Route::post('/factures/motif-contentieux', [PrestationController::class, 'saveMotifContentieux']);
+        Route::post('/factures/reset-validation', [PrestationController::class, 'resetValidationFactures']);
 
 
 
@@ -404,7 +405,6 @@ Route::middleware(['activity'])->group(function () {
 
 
         Route::apiResource('examen_physiques', ExamenPhysiqueController::class);
-
         Route::apiResource('ops_tbl_enquetes', OpsTblEnqueteController::class);
 
         Route::apiResource('config_tbl_categorie_visites', ConfigTblCategorieVisiteController::class);
@@ -459,7 +459,8 @@ Route::middleware(['activity'])->group(function () {
         Route::get('/patients/{clientId}/rendez-vous-recents', [DossierConsultationController::class, 'getPatientLastRendezVous']);
         Route::get('/patients/{clientId}/motifs-recents', [DossierConsultationController::class, 'getPatientLastMotifs']);
         Route::get('/patients/{clientId}/antecedents-recents', [DossierConsultationController::class, 'getPatientLastAntecedents']);
-
+        Route::get('/patients/{clientId}/examen-physique-systemes', [DossierConsultationController::class, 'getPatientExamenPhysiqueEtSystemes']);
+        Route::get('/patients/{clientId}/rapports-consultation', [DossierConsultationController::class, 'getPatientRapportsConsultation']);
 
 
         Route::apiResource('delivery_channels', \App\Http\Controllers\DeliveryChannelController::class);
@@ -476,6 +477,7 @@ Route::middleware(['activity'])->group(function () {
         Route::get('/dashboard/partenaire_summary', [DashboardController::class, 'get_facture_for_partner']);
         Route::get('/dashboard/consultants/payments_stats', [DashboardController::class, 'get_paid_consultant_payments']);
         Route::get('/dashboard/insurance_recoveries', [DashboardController::class, 'getInsuranceRecoveriesKpi']);
+        Route::get('/dashboard/kpi/system-activity', [DashboardController::class, 'systemActivityKpi']);
 
         Route::controller(TypeconsultationController::class)->prefix('type_consultants')->group(function () {
             Route::get('/list', 'index');
