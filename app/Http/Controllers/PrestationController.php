@@ -237,6 +237,18 @@ class PrestationController extends Controller
                 $query->where('regulated', $request->input('regulated'));
             }
         })
+            ->when($request->filled('type_visite'), function (Builder $query) use ($request) {
+                $typeVisite = $request->input('type_visite');
+
+                if (is_array($typeVisite)) {
+                    $filtered = array_filter($typeVisite, fn ($v) => !is_null($v) && $v !== '');
+                    if (!empty($filtered)) {
+                        $query->whereIn('type_visite', $filtered);
+                    }
+                } else {
+                    $query->where('type_visite', $typeVisite);
+                }
+            })
             ->when($request->input('factures_created_at'), function ($query) use ($request) {
             $query->whereHas('factures', function ($query) use ($request) {
                 $query->whereDate('factures.created_at', $request->input('factures_created_at'));
@@ -2182,7 +2194,7 @@ class PrestationController extends Controller
                 }
 
                 // Vrai duplicata si imprimé plus de 2 fois (c'est-à-dire count >= 3)
-                $isDuplicata = ($printCount > 2);
+                $isDuplicata = ($printCount > 10);
 
                 $results = $prestation->results;
                 $facture = $prestation->factures()->where('type', 2)->first();
@@ -3117,7 +3129,6 @@ class PrestationController extends Controller
             'specialRegulation' => $specialRegulation,
         ];
 
-        Log::info($specialRegulation);
 
         try {
             save_browser_shot_pdf(
