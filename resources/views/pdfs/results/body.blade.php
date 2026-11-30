@@ -102,11 +102,6 @@
 
 <body>
 
-@if(isset($is_duplicata) && $is_duplicata)
-    <div class="watermark">
-        DUPLICATA
-    </div>
-@endif
 {{-- Header --}}
 @php
     try {
