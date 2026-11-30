@@ -2,10 +2,13 @@
 
 namespace App\Models;
 
+use App\Enums\PurchaseOrdersStatus;
+use App\Enums\PurchaseOrdersType;
 use App\Enums\StateExamen;
 use App\Enums\StateFacture;
 use App\Enums\StatusRegulation;
 use App\Enums\TypePrestation;
+use App\Enums\TypeVisitePrestation;
 use App\Models\Trait\UpdatingUser;
 use App\Pivots\PrelevementsPivot;
 use Illuminate\Database\Eloquent\Builder;
@@ -106,8 +109,15 @@ class Prestation extends Model
         'tva_rate',
         'ir_rate',
         'unprocessed_examens',
-        'unprocessed_summary'
+        'unprocessed_summary',
+        'type_label_visit'
     ];
+
+    public function getTypeLabelVisitAttribute(): string
+    {
+        return TypeVisitePrestation::label($this->type_visite);
+    }
+
 
     protected function unprocessedExamens(): Attribute
     {
