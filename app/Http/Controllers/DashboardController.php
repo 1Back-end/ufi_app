@@ -687,15 +687,27 @@ class DashboardController extends Controller
      * @permission DashboardController::systemActivityKpi
      * @permission_desc Suivi des activitées du système
      */
-    public function systemActivityKpi(Request $request)
+    public function systemActivityKpi(Request $request): JsonResponse
     {
         $centreId = $request->header('centre');
-        $start = $request->filled('start_date')
-            ? \Carbon\Carbon::parse($request->input('start_date'))->startOfDay()
-            : now()->startOfDay();
-        $end = $request->filled('end_date')
-            ? \Carbon\Carbon::parse($request->input('end_date'))->endOfDay()
-            : now()->endOfDay();
+
+        try {
+            $start = $request->filled('start_date')
+                ? Carbon::parse($request->input('start_date'))->startOfDay()
+                : now()->startOfDay();
+
+            $end = $request->filled('end_date')
+                ? Carbon::parse($request->input('end_date'))->endOfDay()
+                : now()->endOfDay();
+        } catch (\Throwable $e) {
+            return response()->json([
+                'message' => 'Format de date invalide.',
+            ], 422);
+        }
+
+        if ($start->gt($end)) {
+            [$start, $end] = [$end->copy()->startOfDay(), $start->copy()->endOfDay()];
+        }
 
         $query = ActivityLogSystem::query()
             ->when($centreId, fn ($q) => $q->where('centre_id', $centreId))
@@ -704,16 +716,31 @@ class DashboardController extends Controller
         return response()->json([
             'total_activities' => (clone $query)->count(),
             'by_event' => (clone $query)
-                ->select('event', \Illuminate\Support\Facades\DB::raw('COUNT(*) as total'))
+                ->selectRaw('event, COUNT(*) as total')
+                ->whereNotNull('event')
                 ->groupBy('event')
                 ->pluck('total', 'event'),
             'by_module' => (clone $query)
-                ->select('module', \Illuminate\Support\Facades\DB::raw('COUNT(*) as total'))
+                ->selectRaw('module, COUNT(*) as total')
                 ->whereNotNull('module')
                 ->groupBy('module')
-                ->orderByDesc('total')
+                ->orderByRaw('COUNT(*) DESC')
                 ->get(),
-            'recent' => (clone $query)->latest()->limit(20)->get(),
+            'recent' => (clone $query)
+                ->with('user:id,nom_utilisateur,login')
+                ->select([
+                    'id',
+                    'event',
+                    'category',
+                    'module',
+                    'subject_id',
+                    'route_or_action',
+                    'meta',
+                    'user_id',
+                    'created_at',
+                ])
+                ->latest('created_at')
+                ->get(),
         ]);
     }
 }

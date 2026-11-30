@@ -44,6 +44,32 @@ class AppServiceProvider extends ServiceProvider
 
         $docDescriptionCache = [];
 
+        $resolveAuthUser = function () {
+            if (!app()->bound('request')) {
+                return auth()->user();
+            }
+
+            $request = request();
+
+            if ($request->user()) {
+                return $request->user();
+            }
+
+            if ($request->bearerToken()) {
+                foreach (['sanctum', 'api'] as $guard) {
+                    try {
+                        if ($guardUser = auth($guard)->user()) {
+                            return $guardUser;
+                        }
+                    } catch (\Throwable) {
+                        // Ignore si le guard n'existe pas
+                    }
+                }
+            }
+
+            return auth()->user();
+        };
+
         $resolvePermissionDesc = function () use (&$docDescriptionCache): ?string {
             if (!app()->bound('request')) {
                 return null;
@@ -80,22 +106,24 @@ class AppServiceProvider extends ServiceProvider
             return $docDescriptionCache[$actionName] = null;
         };
 
-        $formatUserLabel = function (): string {
-            $user = auth()->user();
-            if (!$user) {
+        $formatUserLabel = function ($user = null) use ($resolveAuthUser): string {
+            $resolvedUser = $user ?? $resolveAuthUser();
+            if (!$resolvedUser) {
                 return 'User - Système';
             }
 
-            $name = $user->name
-                ?? $user->nom_complet
-                ?? trim(($user->nom ?? '').' '.($user->prenom ?? ''))
-                ?: ($user->email ?? ('ID #' . $user->id));
+            $identifier = trim((string) ($resolvedUser->nom_utilisateur ?? ''))
+                ?: trim((string) ($resolvedUser->login ?? ''));
 
-            return "User - {$name}";
+            if ($identifier === '') {
+                $identifier = $resolvedUser->email ?? ('ID #' . $resolvedUser->id);
+            }
+
+            return "User - {$identifier}";
         };
 
-        $buildDescription = function (string $actionText, ?string $permissionDesc, bool $forceActionText) use ($formatUserLabel): string {
-            $userLabel = $formatUserLabel();
+        $buildDescription = function (string $actionText, ?string $permissionDesc, bool $forceActionText, $user = null) use ($formatUserLabel): string {
+            $userLabel = $formatUserLabel($user);
 
             if ($forceActionText) {
                 return $permissionDesc
@@ -108,7 +136,7 @@ class AppServiceProvider extends ServiceProvider
             return "{$userLabel} a {$desc}";
         };
 
-        $resolveCentreId = function (?Model $model = null) {
+        $resolveCentreId = function (?Model $model = null) use ($resolveAuthUser) {
             if ($model && !empty($model->centre_id)) {
                 return $model->centre_id;
             }
@@ -117,12 +145,12 @@ class AppServiceProvider extends ServiceProvider
                 return request()->header('centre');
             }
 
-            return auth()->user()?->centre_id ?? null;
+            return $resolveAuthUser()?->centre_id ?? null;
         };
 
-        $resolveActionContext = function (string $actionText, bool $forceActionText = false) use ($resolvePermissionDesc, $buildDescription): array {
+        $resolveActionContext = function (string $actionText, bool $forceActionText = false, $user = null) use ($resolvePermissionDesc, $buildDescription): array {
             $permissionDesc = $resolvePermissionDesc();
-            $description = $buildDescription($actionText, $permissionDesc, $forceActionText);
+            $description = $buildDescription($actionText, $permissionDesc, $forceActionText, $user);
 
             if (!app()->bound('request')) {
                 return [
@@ -152,7 +180,7 @@ class AppServiceProvider extends ServiceProvider
         };
 
         // 1. Créations de modèles
-        Event::listen('eloquent.created: *', function (string $eventName, array $models) use ($ignoredModules, $resolveCentreId, $resolveActionContext) {
+        Event::listen('eloquent.created: *', function (string $eventName, array $models) use ($ignoredModules, $resolveCentreId, $resolveActionContext, $resolveAuthUser) {
             $model = $models[0] ?? null;
             if (!$model instanceof Model) {
                 return;
@@ -163,15 +191,16 @@ class AppServiceProvider extends ServiceProvider
                 return;
             }
 
+            $user = $resolveAuthUser();
             $attributes = collect($model->getAttributes())
                 ->except(['password', 'remember_token', 'created_at', 'updated_at'])
                 ->all();
 
-            $ctx = $resolveActionContext("créé un élément {$module} #{$model->getKey()}", true);
+            $ctx = $resolveActionContext("créé un élément {$module} #{$model->getKey()}", true, $user);
 
             ActivityLogSystem::create([
                 'centre_id' => $resolveCentreId($model),
-                'user_id' => auth()->id(),
+                'user_id' => $user?->id,
                 'category' => 'model',
                 'module' => $module,
                 'event' => 'created',
@@ -183,7 +212,7 @@ class AppServiceProvider extends ServiceProvider
         });
 
         // 2. Modifications de modèles
-        Event::listen('eloquent.updated: *', function (string $eventName, array $models) use ($ignoredModules, $resolveCentreId, $resolveActionContext) {
+        Event::listen('eloquent.updated: *', function (string $eventName, array $models) use ($ignoredModules, $resolveCentreId, $resolveActionContext, $resolveAuthUser) {
             $model = $models[0] ?? null;
             if (!$model instanceof Model) {
                 return;
@@ -210,11 +239,12 @@ class AppServiceProvider extends ServiceProvider
                 ];
             }
 
-            $ctx = $resolveActionContext("modifié un élément {$module} #{$model->getKey()}", true);
+            $user = $resolveAuthUser();
+            $ctx = $resolveActionContext("modifié un élément {$module} #{$model->getKey()}", true, $user);
 
             ActivityLogSystem::create([
                 'centre_id' => $resolveCentreId($model),
-                'user_id' => auth()->id(),
+                'user_id' => $user?->id,
                 'category' => 'model',
                 'module' => $module,
                 'event' => 'updated',
@@ -226,7 +256,7 @@ class AppServiceProvider extends ServiceProvider
         });
 
         // 3. Suppressions de modèles
-        Event::listen('eloquent.deleted: *', function (string $eventName, array $models) use ($ignoredModules, $resolveCentreId, $resolveActionContext) {
+        Event::listen('eloquent.deleted: *', function (string $eventName, array $models) use ($ignoredModules, $resolveCentreId, $resolveActionContext, $resolveAuthUser) {
             $model = $models[0] ?? null;
             if (!$model instanceof Model) {
                 return;
@@ -237,15 +267,16 @@ class AppServiceProvider extends ServiceProvider
                 return;
             }
 
+            $user = $resolveAuthUser();
             $attributes = collect($model->getOriginal())
                 ->except(['password', 'remember_token'])
                 ->all();
 
-            $ctx = $resolveActionContext("supprimé un élément {$module} #{$model->getKey()}", true);
+            $ctx = $resolveActionContext("supprimé un élément {$module} #{$model->getKey()}", true, $user);
 
             ActivityLogSystem::create([
                 'centre_id' => $resolveCentreId($model),
-                'user_id' => auth()->id(),
+                'user_id' => $user?->id,
                 'category' => 'model',
                 'module' => $module,
                 'event' => 'deleted',
@@ -256,40 +287,48 @@ class AppServiceProvider extends ServiceProvider
             ]);
         });
 
-        // 4. Consultations (GET avec @permission_desc)
-        Event::listen(RouteMatched::class, function (RouteMatched $event) use ($resolveCentreId, $resolveActionContext, $ignoredModules) {
+        // 4. Consultations (GET avec @permission_desc) — enregistrées en fin de requête après authentification par token
+        Event::listen(RouteMatched::class, function (RouteMatched $event) use ($resolveCentreId, $resolveActionContext, $resolveAuthUser, $ignoredModules) {
             $request = $event->request;
             if ($request->method() !== 'GET' || $request->is('api/kpi/*', 'api/activity-logs*')) {
                 return;
             }
 
-            $ctx = $resolveActionContext('consulté une ressource', false);
-            if (empty($ctx['meta']['permission_desc'])) {
-                return;
-            }
+            $this->app->terminating(function () use ($request, $resolveCentreId, $resolveActionContext, $resolveAuthUser, $ignoredModules) {
+                $user = $resolveAuthUser();
+                if (!$user) {
+                    return;
+                }
 
-            $controller = $request->route()?->getController();
-            $module = $controller ? str_replace('Controller', '', class_basename($controller)) : 'System';
+                $ctx = $resolveActionContext('consulté une ressource', false, $user);
+                if (empty($ctx['meta']['permission_desc'])) {
+                    return;
+                }
 
-            if (in_array($module, $ignoredModules, true)) {
-                return;
-            }
+                $controller = $request->route()?->getController();
+                $module = $controller ? str_replace('Controller', '', class_basename($controller)) : 'System';
 
-            ActivityLogSystem::create([
-                'centre_id' => $resolveCentreId(),
-                'user_id' => auth()->id(),
-                'category' => 'consultation',
-                'module' => $module,
-                'event' => 'viewed',
-                'route_or_action' => $ctx['route_or_action'],
-                'meta' => array_merge($ctx['meta'], ['description' => $ctx['description']]),
-            ]);
+                if (in_array($module, $ignoredModules, true)) {
+                    return;
+                }
+
+                ActivityLogSystem::create([
+                    'centre_id' => $resolveCentreId(),
+                    'user_id' => $user->id,
+                    'category' => 'consultation',
+                    'module' => $module,
+                    'event' => 'viewed',
+                    'route_or_action' => $ctx['route_or_action'],
+                    'meta' => array_merge($ctx['meta'], ['description' => $ctx['description']]),
+                ]);
+            });
         });
 
         // 5. Connexions & déconnexions
         Event::listen(Login::class, function (Login $event) use ($resolveCentreId, $resolveActionContext) {
-            $ctx = $resolveActionContext('consulté/ouvert sa session (connexion)', true);
-            $userName = $event->user->nom_utilisateur ?? $event->user->login ?? ('ID #' . ($event->user->id ?? ''));
+            $ctx = $resolveActionContext('consulté/ouvert sa session (connexion)', true, $event->user);
+            $userName = trim((string) ($event->user->nom_utilisateur ?? ''))
+                ?: (trim((string) ($event->user->login ?? '')) ?: ('ID #' . ($event->user->id ?? '')));
 
             ActivityLogSystem::create([
                 'centre_id' => $resolveCentreId(),
@@ -307,8 +346,9 @@ class AppServiceProvider extends ServiceProvider
         });
 
         Event::listen(Logout::class, function (Logout $event) use ($resolveCentreId, $resolveActionContext) {
-            $ctx = $resolveActionContext('fermé sa session (déconnexion)', true);
-            $userName = $event->user->nom_utilisateur ?? $event->user->login ?? ('ID #' . ($event->user->id ?? ''));
+            $ctx = $resolveActionContext('fermé sa session (déconnexion)', true, $event->user);
+            $userName = trim((string) ($event->user->nom_utilisateur ?? ''))
+                ?: (trim((string) ($event->user->login ?? '')) ?: ('ID #' . ($event->user->id ?? '')));
 
             ActivityLogSystem::create([
                 'centre_id' => $resolveCentreId(),
