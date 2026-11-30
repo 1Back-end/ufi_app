@@ -775,12 +775,35 @@ class RegulationController extends Controller
 
         $totalRegle = (float) ($amount / 100);
 
-        $partAssurance = (float) ($facture->previous_amount_pc ?? $facture->amount_pc ?? 0);
+        $partAssurance = (float) ($facture->amount_pc ?? 0);
         $partClient = (float) ($facture->amount_client ?? 0);
         $montantFacture = (float) ($facture->amount ?? 0);
 
         $totalAttendu = max($partAssurance + $partClient, $montantFacture);
 
+        if ($totalRegle <= 0) {
+            $prestation = $facture->prestation;
+            $hasPriseCharge = !empty($facture->prise_charge_id) || !empty($prestation?->prise_charge_id);
+            $hasPayableBy = !empty($facture->payable_by) || !empty($prestation?->payable_by);
+
+            if (!$hasPriseCharge && !$hasPayableBy) {
+                $facture->prestation()?->update([
+                    'regulated' => 5,
+                ]);
+
+                return;
+            }
+            if ($hasPriseCharge) {
+                $facture->prestation()?->update([
+                    'regulated' => 8,
+                ]);
+            } elseif ($hasPayableBy) {
+                $facture->prestation()?->update([
+                    'regulated' => 1,
+                ]);
+            }
+            return;
+        }
         if ($totalAttendu > 0 && $totalRegle >= $totalAttendu) {
             $newStateValue = StateFacture::PAID->value;
             $regulatedFlag = 2;
@@ -795,7 +818,7 @@ class RegulationController extends Controller
             'state' => $newStateValue,
             'is_regulated' => $isPaid,
             'regulated' => $regulatedFlag,
-            'regulated_at' => now(),
+            'regulated_at' => $isPaid ? : now(),
         ]);
 
         $facture->prestation()?->update([
