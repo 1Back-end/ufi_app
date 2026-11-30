@@ -90,7 +90,7 @@ class RegulationController extends Controller
             ], 403);
         }
 
-        foreach ($request->input('regulations') as $reg) {
+        foreach ($request->input('regulations') as $index => $reg) {
             $method = \App\Models\RegulationMethod::find($reg['method']);
 
             if (!$method || !$method->active) {
@@ -114,6 +114,7 @@ class RegulationController extends Controller
                     'message' => "Le mode de règlement {$method->name} ne nécessite ni n'accepte de numéro de téléphone ni de référence."
                 ], 422);
             }
+
             $regulation = Regulation::create([
                 'facture_id' => $request->input('facture_id'),
                 'regulation_method_id' => $reg['method'],
@@ -125,7 +126,7 @@ class RegulationController extends Controller
                 'reason' => $reg['reason'] ?? null,
                 'phone' => $reg['phone'] ?? null,
                 'reference' => $reg['reference'] ?? null,
-                'is_client' =>  true,
+                'is_client' => true,
             ]);
 
             \App\Models\SessionElement::create([
@@ -146,7 +147,7 @@ class RegulationController extends Controller
             $session->increment('current_sold', $reg['amount']);
         }
 
-        $this->validatedFacture($facture);
+        $this->validatedFacture($facture, update: true);
 
         return response()->json([
             'message' => 'Enregistrement effectué avec succès'
@@ -750,13 +751,16 @@ class RegulationController extends Controller
      */
     protected function validatedFacture(Facture $facture, bool $forcePaid = false, bool $update = false)
     {
-        if ($facture->state?->value === StateFacture::PAID->value && !$update) {
+        $paidStateValue = 2;
+
+        if ($facture->state?->value === $paidStateValue && !$update) {
+
             return;
         }
 
         if ($forcePaid) {
             $facture->update([
-                'state' => StateFacture::PAID->value,
+                'state' => $paidStateValue,
                 'is_regulated' => true,
                 'regulated' => 2,
                 'regulated_at' => $facture->regulated_at ?? now(),
@@ -769,17 +773,21 @@ class RegulationController extends Controller
             return;
         }
 
-        $amount = $facture->regulations()
+        $facture->refresh();
+
+        $amount = (float) $facture->regulations()
             ->where('regulations.state', '!=', StatusRegulation::CANCELLED->value)
             ->sum('regulations.amount');
 
-        $totalRegle = (float) ($amount / 100);
+        $totalRegle = $amount / 100;
 
         $partAssurance = (float) ($facture->amount_pc ?? 0);
         $partClient = (float) ($facture->amount_client ?? 0);
         $montantFacture = (float) ($facture->amount ?? 0);
 
         $totalAttendu = max($partAssurance + $partClient, $montantFacture);
+        $resteAPayer = max($totalAttendu - $totalRegle, 0);
+
 
         if ($totalRegle <= 0) {
             $prestation = $facture->prestation;
@@ -793,6 +801,7 @@ class RegulationController extends Controller
 
                 return;
             }
+
             if ($hasPriseCharge) {
                 $facture->prestation()?->update([
                     'regulated' => 8,
@@ -801,29 +810,33 @@ class RegulationController extends Controller
                 $facture->prestation()?->update([
                     'regulated' => 1,
                 ]);
+
             }
+
             return;
         }
+
         if ($totalAttendu > 0 && $totalRegle >= $totalAttendu) {
-            $newStateValue = StateFacture::PAID->value;
+            $newStateValue = $paidStateValue;
             $regulatedFlag = 2;
         } else {
             $newStateValue = StateFacture::PARTIALLY_PAID->value;
             $regulatedFlag = StateFacture::PARTIALLY_PAID->value;
         }
 
-        $isPaid = $newStateValue === StateFacture::PAID->value;
+        $isPaid = $newStateValue === $paidStateValue;
 
         $facture->update([
             'state' => $newStateValue,
             'is_regulated' => $isPaid,
             'regulated' => $regulatedFlag,
-            'regulated_at' => $isPaid ? : now(),
+            'regulated_at' => $isPaid ? ($facture->regulated_at ?? now()) : now(),
         ]);
 
         $facture->prestation()?->update([
             'regulated' => $regulatedFlag,
         ]);
+
     }
 
     /**
