@@ -23,7 +23,7 @@ enum TypeVisitePrestation: string
             self::MEDICALE->value => 'Visite médicale',
             self::SYSTEMATIQUE->value => 'Visite systématique',
             self::EMBAUCHE->value => 'Visite d\'embauche',
-            default => 'Inconnu',
+            default => 'Autres',
         };
     }
 }
