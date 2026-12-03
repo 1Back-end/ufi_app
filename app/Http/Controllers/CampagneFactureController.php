@@ -201,7 +201,6 @@ class CampagneFactureController extends Controller
 
                 CampagneFacture::create([
                     'code'          => $centre->reference . now()->format('Ymd') . Str::upper(Str::random(7)),
-                    'prestation_id' => $prestation->id,
                     'campagne_id'   => $campagne->id,
                     'patient_id'    => $validated['patient_id'],
                     'consultant_id' => $validated['consultant_id'],
