@@ -183,7 +183,7 @@ class CampagneFactureController extends Controller
                         ->lockForUpdate()
                         ->max('sequence') ?? 0) + 1;
 
-                $facture = Facture::create([
+                Facture::create([
                     'code'          => $centre->reference . now()->format('Ymd') . Str::upper(Str::random(7)),
                     'prestation_id' => $prestation->id,
                     'created_by'    => $auth->id,
@@ -197,6 +197,23 @@ class CampagneFactureController extends Controller
                     'amount_client' => $amount,
                     'centre_id'     => $centreId,
                     'sequence'      => $nextSequence,
+                ]);
+
+                CampagneFacture::create([
+                    'code'          => $centre->reference . now()->format('Ymd') . Str::upper(Str::random(7)),
+                    'prestation_id' => $prestation->id,
+                    'campagne_id'   => $campagne->id,
+                    'patient_id'    => $validated['patient_id'],
+                    'consultant_id' => $validated['consultant_id'],
+                    'centre_id'     => $centreId,
+                    'amount'        => $campagne->price,
+                    'type'          => 2,
+                    'date_fact'     => now(),
+                    'created_by'    => $auth->id,
+                    'updated_by'    => $auth->id,
+                    'status'        => $validated['status'] ?? 'pending',
+                    'facturation_date' => $validated['facturation_date'] ?? now(),
+                    'billing_date'   => $validated['billing_date'] ?? now(),
                 ]);
 
                 foreach ($campagne->elements as $element) {
