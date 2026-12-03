@@ -282,7 +282,6 @@ class CampagneFactureController extends Controller
 
                 return response()->json([
                     'message'    => "Facture et prestation de campagne créées avec succès",
-                    'facture'    => $facture->load('prestation'),
                     'prestation' => $prestation->load(['examens', 'consultations', 'actes']),
                 ], 201);
             });
