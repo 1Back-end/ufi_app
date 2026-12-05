@@ -89,7 +89,6 @@ class ConsultantController extends Controller
 
             $query->where(function ($q) use ($search) {
 
-                // Champs de consultant
                 $q->where('ref', 'like', "%$search%")
                     ->orWhere('nom', 'like', "%$search%")
                     ->orWhere('prenom', 'like', "%$search%")
