@@ -140,7 +140,7 @@ class Consultant extends Model
             $titre = $this->relationLoaded('titre') ? $this->titre : $this->titre()->first();
             $titreNom = $titre ? $titre->nom_titre : null;
         }
-        return trim("{$titreNom} {$this->prenom} {$this->nom}");
+        return trim("{$titreNom} {$this->nom} {$this->prenom}");
     }
 
     protected function nbPrestations(): Attribute
