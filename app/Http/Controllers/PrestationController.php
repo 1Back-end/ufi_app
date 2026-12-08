@@ -1176,13 +1176,19 @@ class PrestationController extends Controller
         ], 202);
     }
 
-    public function scopeFilterAllPaid(Builder $query, $startDate, $endDate, $assurance = null): Builder {
+    public function scopeFilterAllPaid(
+        Builder $query,
+                $startDate,
+                $endDate,
+                $assurance = null,
+                $payableBy = null
+    ): Builder {
         $centreId = request()->header('centre');
+        $regulatedValues = $assurance ? [5, 2,9] : [6];
 
-        $factureFilter = function ($q) use ($startDate, $endDate) {
+        $factureFilter = function ($q) use ($startDate, $endDate, $regulatedValues) {
             $q->where('factures.type', 2)
-                ->whereIn('factures.regulated', [9, 2])
-                ->where('factures.state', StateFacture::ASSURANCE->value)
+                ->whereIn('factures.state', $regulatedValues)
                 ->whereBetween('factures.regulated_at', [$startDate, $endDate])
                 ->orderBy('factures.regulated_at', 'asc');
         };
@@ -1192,9 +1198,10 @@ class PrestationController extends Controller
             ->with([
                 'factures' => $factureFilter,
                 'actes', 'soins', 'consultations', 'hospitalisations',
-                'products', 'examens', 'client', 'priseCharge.assureur', 'payableBy'
+                'products', 'examens', 'client', 'priseCharge.assureur', 'payableBy',
             ])
-            ->when($assurance, fn($q) => $q->whereHas('priseCharge.assureur', fn($q) => $q->where('id', $assurance)));
+            ->when($assurance, fn ($q) => $q->whereHas('priseCharge.assureur', fn ($q) => $q->where('id', $assurance)))
+            ->when($payableBy, fn ($q) => $q->where('prestations.payable_by', $payableBy));
     }
 
     /**
@@ -1202,7 +1209,7 @@ class PrestationController extends Controller
      * @return JsonResponse
      *
      * @permission PrestationController::getFacturesPaid
-     * @permission_desc Afficher les factures déja réglées par assurance sur une période
+     * @permission_desc Afficher les factures déja réglées par assurance et client associé sur une période
      */
     public function getFacturesPaid(Request $request)
     {
@@ -1213,17 +1220,29 @@ class PrestationController extends Controller
             'end_date' => ['required', 'date'],
         ]);
 
+        return $this->buildPaidFacturesResponse(
+            request: $request,
+            assurance: $request->input('assurance'),
+            payableBy: $request->input('payable_by')
+        );
+    }
+
+    private function buildPaidFacturesResponse(
+        Request $request,
+                $assurance = null,
+                $payableBy = null
+    ): JsonResponse {
         $startDate = $request->input('start_date');
         $endDate = $request->input('end_date');
-        $assurance = $request->input('assurance');
-
-        $query = Prestation::query();
+        $centreId = $request->header('centre');
+        $regulatedValues = $assurance ? [5, 2] : [6];
 
         $prestations = $this->scopeFilterAllPaid(
-            $query,
+            Prestation::query(),
             startDate: $startDate,
             endDate: $endDate,
-            assurance: $assurance
+            assurance: $assurance,
+            payableBy: $payableBy
         )->paginate(
             perPage: $request->input('per_page', 25),
             page: $request->input('page', 1)
@@ -1234,21 +1253,20 @@ class PrestationController extends Controller
         $totalAmount = DB::table('factures')
             ->join('prestations', 'factures.prestation_id', '=', 'prestations.id')
             ->where('factures.type', 2)
-            ->whereIn('factures.regulated', [9, 2])
-            ->where('factures.state', StateFacture::ASSURANCE->value)
+            ->whereIn('factures.state', $regulatedValues)
             ->whereBetween('factures.regulated_at', [$startDate, $endDate])
-            ->where('prestations.centre_id', $request->header('centre'))
-            ->when($assurance, function($q) use ($assurance) {
+            ->where('prestations.centre_id', $centreId)
+            ->when($payableBy, fn ($q) => $q->where('prestations.payable_by', $payableBy))
+            ->when($assurance, function ($q) use ($assurance) {
                 return $q->join('prise_en_charges', 'prestations.prise_charge_id', '=', 'prise_en_charges.id')
                     ->where('prise_en_charges.assureur_id', $assurance);
             })
             ->selectRaw("SUM(factures.$column) / 100 as total")
             ->value('total');
 
-
         return response()->json([
             'prestations' => $prestations,
-            'total_amount' => round($totalAmount ?? 0, 2)
+            'total_amount' => round($totalAmount ?? 0, 2),
         ]);
     }
 
@@ -2682,7 +2700,6 @@ class PrestationController extends Controller
         ], 200);
     }
 
-
     /**
      * Update the status of exams for specified prestations.
      *
@@ -3303,8 +3320,6 @@ class PrestationController extends Controller
         }
     }
 
-
-
     /**
      * @param Request $request
      * @return JsonResponse
@@ -3377,45 +3392,66 @@ class PrestationController extends Controller
                         ->update(['status' => 'failed']);
                 }
 
-                $facture->regulations()
-                    ->where('is_for_assurance', true)
-                    ->delete();
+                $isAssurance = !empty($facture->prestation?->assureur_id)
+                    || !empty($facture->prestation?->prise_charge_id)
+                    || !empty($facture->prise_charge_id);
+                $isClientAssoci = !empty($facture->prestation?->payable_by);
 
-                $facture->regulations()
-                    ->where('is_for_assurance', true)
-                    ->delete();
+                if ($isAssurance) {
+                    $facture->regulations()->where('is_for_assurance', true)->delete();
+                } elseif ($isClientAssoci) {
+                    $facture->regulations()->where('is_for_client_associ', true)->delete();
+                } else {
+                    $facture->regulations()->where('is_for_client', true)->delete();
+                }
 
                 $remainingPaid = (float) ($facture->regulations()
                         ->where('regulations.state', '!=', StatusRegulation::CANCELLED->value)
                         ->sum('regulations.amount') / 100);
 
+                $hasActiveRegulation = $facture->regulations()
+                    ->where('regulations.state', '!=', StatusRegulation::CANCELLED->value)
+                    ->exists();
+
+                if ($hasActiveRegulation) {
+                    $factureRegulatedState = StateFacture::PARTIALLY_PAID->value;
+                } elseif ($isAssurance) {
+                    $factureRegulatedState = StateFacture::SETTLEMENT_PENDING->value;
+                } elseif ($isClientAssoci) {
+                    $factureRegulatedState = 1;
+                } else {
+                    $factureRegulatedState = 0;
+                }
+
                 $facture->update([
                     'reset_validation_motif' => $validated['motif'],
                     'reset_validation_at' => $now,
                     'reset_validation_by' => $userId,
-                    'is_regulated' => false,
-                    'regulated' => 0,
+                    'is_regulated' => $hasActiveRegulation,
+                    'regulated' => $factureRegulatedState,
                     'state' => 2,
                     'regulated_at' => null,
                     'amount_pc' => $restoredAmountPc,
                     'previous_amount_pc' => null,
                     'amount_contested' => 0,
-                    'amount_paid' => 0,
+                    'amount_paid' => $remainingPaid,
                     'amount_ir' => 0,
                     'amount_received' => 0,
                     'amount_prorate' => 0,
                     'others_amount_excluded' => 0,
-                    'special_regulation_id' => null
+                    'special_regulation_id' => null,
                 ]);
 
                 if ($facture->prestation) {
-                    $hasActiveRegulation = $facture->regulations()
-                        ->where('regulations.state', '!=', StatusRegulation::CANCELLED->value)
-                        ->exists();
-
-                    $prestationRegulatedState = $hasActiveRegulation
-                        ? StateFacture::PARTIALLY_PAID->value
-                        : StateFacture::SETTLEMENT_PENDING->value;
+                    if ($hasActiveRegulation) {
+                        $prestationRegulatedState = StateFacture::PARTIALLY_PAID->value;
+                    } elseif ($isAssurance) {
+                        $prestationRegulatedState = StateFacture::SETTLEMENT_PENDING->value;
+                    } elseif ($isClientAssoci) {
+                        $prestationRegulatedState = 1;
+                    } else {
+                        $prestationRegulatedState = StateFacture::SETTLEMENT_PENDING->value;
+                    }
 
                     $facture->prestation->update([
                         'regulated' => $prestationRegulatedState,

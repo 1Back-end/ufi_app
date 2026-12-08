@@ -374,7 +374,7 @@ class Prestation extends Model
 
         $factureFilter = function ($q) use ($startDate, $endDate, $search) {
             $q->where('factures.type', 2)
-                ->whereIn('factures.state', [StateFacture::IN_PROGRESS->value,StateFacture::CREATE->value])
+                ->whereIn('factures.state', [StateFacture::IN_PROGRESS->value,StateFacture::CREATE->value,StateFacture::PARTIALLY_PAID->value])
                 ->when($search, fn($q) => $q->where('factures.code', 'like', "%$search%"))
                 ->whereBetween('factures.date_fact', [$startDate, $endDate])
                 ->orderBy('factures.date_fact', 'asc');
@@ -521,35 +521,40 @@ class Prestation extends Model
     public function actes(): MorphToMany
     {
         return $this->morphedByMany(Acte::class, 'prestationable')
-            ->withPivot(['remise', 'quantity', 'date_rdv', 'date_rdv_end', 'amount_regulate', 'b', 'k_modulateur', 'pu','day_of_week'])
+            ->withPivot(['remise', 'quantity', 'date_rdv', 'date_rdv_end', 'amount_regulate', 'b', 'k_modulateur', 'pu','day_of_week','amount_contested',
+                'amount_prorate'])
             ->withTimestamps();
     }
 
     public function soins(): MorphToMany
     {
         return $this->morphedByMany(Soins::class, 'prestationable')
-            ->withPivot(['remise', 'nbr_days', 'type_salle', 'honoraire', 'amount_regulate', 'pu'])
+            ->withPivot(['remise', 'nbr_days', 'type_salle', 'honoraire', 'amount_regulate', 'pu','amount_contested',
+                'amount_prorate'])
             ->withTimestamps();
     }
 
     public function consultations(): MorphToMany
     {
         return $this->morphedByMany(Consultation::class, 'prestationable')
-            ->withPivot(['amount_regulate', 'date_rdv', 'remise', 'quantity', 'pu','day_of_week'])
+            ->withPivot(['amount_regulate', 'date_rdv', 'remise', 'quantity', 'pu','day_of_week','amount_contested',
+                'amount_prorate'])
             ->withTimestamps();
     }
 
     public function hospitalisations(): MorphToMany
     {
         return $this->morphedByMany(OpsTblHospitalisation::class, 'prestationable')
-            ->withPivot(['amount_regulate', 'date_rdv', 'remise', 'quantity', 'pu'])
+            ->withPivot(['amount_regulate', 'date_rdv', 'remise', 'quantity', 'pu','amount_contested',
+                'amount_prorate'])
             ->withTimestamps();
     }
 
     public function products(): MorphToMany
     {
         return $this->morphedByMany(Product::class, 'prestationable')
-            ->withPivot(['amount_regulate', 'remise', 'quantity', 'pu'])
+            ->withPivot(['amount_regulate', 'remise', 'quantity', 'pu','amount_contested',
+                'amount_prorate'])
             ->withTimestamps();
     }
 
@@ -568,7 +573,9 @@ class Prestation extends Model
                 'prelevement_count',
                 'is_repreleve',
                 'repreleve_date',
-                'is_result_entered'
+                'is_result_entered',
+                'amount_contested',
+                'amount_prorate'
             ])
             ->using(PrelevementsPivot::class)
             ->withTimestamps();
