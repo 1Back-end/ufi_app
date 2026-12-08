@@ -489,42 +489,55 @@ class RegulationController extends Controller
         $amountReceived = (float) ($factureData['amount_received'] ?? 0);
         $amountPaidInput = (float) ($factureData['amount_paid'] ?? $amountReceived);
 
-        $isAssurance = !empty($assureurId) || !empty($facture->assureur_id) || ((int) ($facture->type ?? 0) === 2);
+        $isAssurance = !empty($assureurId) || !empty($facture->prestation?->assureur_id);
         $isClientAssoci = !empty($clientId) || !empty($facture->prestation?->payable_by);
         $isClient = !$isAssurance && !$isClientAssoci;
 
-        $regulationAmountCentimes = (int) round($amountReceived);
+        $regulationAmount = (int) round($amountReceived);
 
-        $facture->regulations()->create([
-            'regulation_method_id' => $request->input('regulation_method_id'),
-            'amount' => $regulationAmountCentimes,
-            'date' => now(),
-            'type' => $isAssurance ? 2 : 1,
-            'comment' => $request->input('comment'),
-            'particular' => true,
-            'centre_id' => $centreId,
-            'is_for_assurance' => $isAssurance,
-            'is_for_client' => $isClient,
-            'is_for_client_associ' => $isClientAssoci,
-        ]);
+        if ($regulationAmount > 0) {
+            $facture->regulations()->create([
+                'regulation_method_id' => $request->input('regulation_method_id'),
+                'amount' => $regulationAmount,
+                'date' => now(),
+                'type' => $isAssurance ? 2 : 1,
+                'comment' => $request->input('comment'),
+                'particular' => true,
+                'centre_id' => $centreId,
+                'is_for_assurance' => $isAssurance,
+                'is_for_client' => $isClient,
+                'is_for_client_associ' => $isClientAssoci,
+            ]);
+        }
 
-        $totalPayeEnBase = (float) ($facture->regulations()
-                ->where('regulations.state', '!=', StatusRegulation::CANCELLED->value)
-                ->sum('regulations.amount') / 100);
+        $totalPayeFacture = (float) $facture->regulations()
+            ->where('regulations.state', '!=', StatusRegulation::CANCELLED->value)
+            ->sum('regulations.amount');
 
-        $totalPayeFacture = $totalPayeEnBase > 0
-            ? $totalPayeEnBase
-            : ((float) ($facture->amount_paid ?? 0)) + $amountPaidInput;
+        $montantAttendu = (float) ($facture->amount ?? 0);
 
-        $montantAttendu = $isAssurance
-            ? (float) ($facture->amount_pc ?? 0)
-            : (float) ($facture->amount ?? 0);
-
+        $isDifferentFromExpected = abs($totalPayeFacture - $montantAttendu) >= 0.01;
         $isFullyPaid = $montantAttendu > 0 && ($totalPayeFacture + 0.01 >= $montantAttendu);
 
         $regulatedValue = $isFullyPaid ? 2 : StateFacture::PARTIALLY_PAID->value;
 
         $previousAmountPc = $facture->previous_amount_pc ?? $facture->amount_pc;
+
+        \Log::info('applySpecialRegulationToFacture - calcul règlement', [
+            'facture_id' => $facture->id,
+            'facture_code' => $facture->code ?? null,
+            'is_assurance' => $isAssurance,
+            'is_client' => $isClient,
+            'is_client_associ' => $isClientAssoci,
+            'total_paye_facture' => $totalPayeFacture,
+            'montant_attendu' => $montantAttendu,
+            'amount_contested' => $amountContested,
+            'is_different_from_expected' => $isDifferentFromExpected,
+            'is_fully_paid' => $isFullyPaid,
+            'contentieux' => $isDifferentFromExpected || $amountContested > 0,
+            'regulated_value' => $regulatedValue,
+            'previous_amount_pc' => $previousAmountPc,
+        ]);
 
         $facture->update([
             'special_regulation_id' => $specialRegulationId ?? $facture->special_regulation_id,
@@ -533,12 +546,12 @@ class RegulationController extends Controller
             'regulated_at' => now(),
             'is_regulated' => true,
             'regulated' => $regulatedValue,
-            'contentieux' => !$isFullyPaid || $amountContested > 0,
+            'contentieux' => $isDifferentFromExpected || $amountContested > 0,
             'amount_prorate' => $factureData['amount_prorate'] ?? 0,
             'amount_contested' => $amountContested,
-            'amount_paid' => $totalPayeFacture,
             'amount_ir' => $factureData['amount_ir'] ?? 0,
             'amount_received' => $amountReceived,
+            'amount_paid' => $amountPaidInput,
             'others_amount_excluded' => $amountExcluded,
         ]);
 
@@ -549,7 +562,7 @@ class RegulationController extends Controller
         }
 
         foreach ($factureData['items'] ?? [] as $item) {
-            $amount = ($item['amount'] ?? 0) * 100;
+            $amount = $item['amount'] ?? 0;
 
             $relation = match ($facture->prestation?->type) {
                 TypePrestation::ACTES => $facture->prestation->actes(),
@@ -563,7 +576,7 @@ class RegulationController extends Controller
 
             if ($relation) {
                 $relation->updateExistingPivot($item['id'], [
-                    'amount_regulate' => $amount
+                    'amount_regulate' => $amount,
                 ]);
             }
         }
@@ -779,7 +792,7 @@ class RegulationController extends Controller
             ->where('regulations.state', '!=', StatusRegulation::CANCELLED->value)
             ->sum('regulations.amount');
 
-        $totalRegle = $amount / 100;
+        $totalRegle = $amount;
 
         $partAssurance = (float) ($facture->amount_pc ?? 0);
         $partClient = (float) ($facture->amount_client ?? 0);
@@ -830,7 +843,6 @@ class RegulationController extends Controller
             'state' => $newStateValue,
             'is_regulated' => $isPaid,
             'regulated' => $regulatedFlag,
-            'regulated_at' => $isPaid ? ($facture->regulated_at ?? now()) : now(),
         ]);
 
         $facture->prestation()?->update([
