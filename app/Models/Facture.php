@@ -75,55 +75,55 @@ class Facture extends Model
     protected function amount(): Attribute
     {
         return Attribute::make(
-            get: fn($value, array $attributes) => $value !== null ? (int) $value : 0,
-            set: fn($value) => $value !== null ? (int) round((float) $value) : 0,
+            get: fn($value, array $attributes) => $value / 100,
+            set: fn($value) => $value * 100,
         );
     }
 
     protected function amountPc(): Attribute
     {
         return Attribute::make(
-            get: fn($value, array $attributes) => $value !== null ? (int) $value : 0,
-            set: fn($value) => $value !== null ? (int) round((float) $value) : 0,
+            get: fn($value, array $attributes) => $value / 100,
+            set: fn($value) => $value * 100,
         );
     }
 
     protected function amountRemise(): Attribute
     {
         return Attribute::make(
-            get: fn($value, array $attributes) => $value !== null ? (int) $value : 0,
-            set: fn($value) => $value !== null ? (int) round((float) $value) : 0,
+            get: fn($value, array $attributes) => $value / 100,
+            set: fn($value) => $value * 100,
         );
     }
 
     protected function amountClient(): Attribute
     {
         return Attribute::make(
-            get: fn($value, array $attributes) => $value !== null ? (int) $value : 0,
-            set: fn($value) => $value !== null ? (int) round((float) $value) : 0,
+            get: fn($value, array $attributes) => $value / 100,
+            set: fn($value) => $value * 100,
         );
     }
 
     protected function amountPrelevement(): Attribute
     {
         return Attribute::make(
-            get: fn($value, array $attributes) => $value !== null ? (int) $value : 0,
-            set: fn($value) => $value !== null ? (int) round((float) $value) : 0,
+            get: fn($value, array $attributes) => $value / 100,
+            set: fn($value) => $value * 100,
         );
     }
 
     protected function amountPrelevementPc(): Attribute
     {
         return Attribute::make(
-            get: fn($value, array $attributes) => $value !== null ? (int) $value : 0,
-            set: fn($value) => $value !== null ? (int) round((float) $value) : 0,
+            get: fn($value, array $attributes) => $value / 100,
+            set: fn($value) => $value * 100,
         );
     }
 
     protected function regulationsTotal(): Attribute
     {
         return Attribute::make(
-            get: fn($value, array $attributes) => (int) $this->regulations()->sum('regulations.amount'),
+            get: fn($value, array $attributes) => $this->regulations()->sum('regulations.amount') / 100,
         );
     }
 

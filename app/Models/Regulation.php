@@ -47,8 +47,8 @@ class Regulation extends Model
     protected function amount(): Attribute
     {
         return Attribute::make(
-            get: fn ($value, array $attributes) => $value !== null ? (int) $value : 0,
-            set: fn ($value) => $value !== null ? (int) round((float) $value) : 0,
+            get: fn($value, array $attributes) => $value / 100,
+            set: fn($value) => $value * 100,
         );
     }
 
