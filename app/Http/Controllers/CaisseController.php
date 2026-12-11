@@ -1556,31 +1556,40 @@ class CaisseController extends Controller
     public function print_data_caisses_by_centre(Request $request)
     {
         try {
-
             $centreId = $request->header('centre');
-
             if (!$centreId) {
                 return response()->json([
                     'message' => 'Centre non fourni'
                 ], 400);
             }
 
-            $caisseId = $request->input('caisse_id');
-            if (!$caisseId) {
-                return response()->json([
-                    'status' => 'error',
-                    'message' => 'Caisse non sélectionné.'
-                ], 422);
-            }
+            $validated = $request->validate([
+                'caisse_id'  => ['required'],
+                'start_date' => ['required', 'date'],
+                'end_date'   => ['required', 'date', 'after_or_equal:start_date'],
+            ], [
+                'caisse_id.required' => 'Caisse non sélectionné.',
+            ]);
 
-            $start_date = \Illuminate\Support\Carbon::parse($request->input('start_date'))->startOfDay();
-            $end_date = \Illuminate\Support\Carbon::parse($request->input('end_date'))->endOfDay();
+            $caisseId   = $validated['caisse_id'];
+            $start_date = \Illuminate\Support\Carbon::parse($validated['start_date'])->startOfDay();
+            $end_date   = \Illuminate\Support\Carbon::parse($validated['end_date'])->endOfDay();
 
-            $query = SessionElement::with(['centre', 'creator', 'updater', 'facture.prestation.client', 'caisse', 'regulation_method','regulation'])
-                ->where('centre_id', $centreId) ->where('caisse_id', $request->caisse_id)
-                ->whereBetween('created_at', [$start_date, $end_date]);
-
-            $result = $query->orderBy('created_at', 'ASC')->get();
+            $result = SessionElement::with([
+                'centre',
+                'creator',
+                'updater',
+                'facture.prestation.client',
+                'caisse',
+                'regulation_method',
+                'regulation',
+                'prestation'
+            ])
+                ->where('centre_id', $centreId)
+                ->where('caisse_id', $caisseId)
+                ->whereBetween('created_at', [$start_date, $end_date])
+                ->orderBy('created_at', 'ASC')
+                ->get();
 
             if ($result->isEmpty()) {
                 return response()->json([
@@ -1588,32 +1597,35 @@ class CaisseController extends Controller
                 ], 404);
             }
 
+            $caisse = Caisse::with('user')->find($caisseId);
 
-            $centre = Centre::find($centreId);
-            $media = $centre?->medias()->where('name', 'logo')->first();
-            $caisse = Caisse::with(['user', 'sessions' => function($q) use ($start_date, $end_date) {
-                $q->whereBetween('created_at', [$start_date, $end_date])
-                    ->orderBy('created_at', 'desc');
-            }])->find($caisseId);
+            $session = $caisse?->sessions()
+                ->where('caisse_id', $caisseId)
+                ->whereBetween('created_at', [$start_date, $end_date])
+                ->orderBy('created_at', 'desc')
+                ->first();
 
-            $session = $caisse->sessions->first();
+            $centre = Centre::with(['medias' => function ($q) {
+                $q->where('name', 'logo');
+            }])->find($centreId);
+
+            $media = $centre?->medias->first();
 
             $data = [
-                'result' => $result,
-                'logo' => $media ? 'storage/' . $media->path . '/' . $media->filename : '',
-                'centre' => $centre,
-                'start' => $start_date,
-                'caisse' => $caisse,
+                'result'  => $result,
+                'logo'    => $media ? 'storage/' . $media->path . '/' . $media->filename : '',
+                'centre'  => $centre,
+                'start'   => $start_date,
+                'caisse'  => $caisse,
                 'session' => $session,
-                'end' => $end_date
+                'end'     => $end_date,
             ];
 
-            // 🔹 Génération PDF
-            $fileName = 'etats-caisses-' . now()->format('YmdHis') . '.pdf';
+            $fileName = strtoupper('etats-caisses-' . now()->format('YmdHis')) . '.pdf';
             $folderPath = 'storage/etats-caisses';
-            $filePath = $folderPath . '/' . $fileName;
+            $filePath   = $folderPath . '/' . $fileName;
 
-            if (!file_exists($folderPath)) {
+            if (!is_dir($folderPath)) {
                 mkdir($folderPath, 0755, true);
             }
 
@@ -1622,10 +1634,8 @@ class CaisseController extends Controller
                 data: $data,
                 folderPath: $folderPath,
                 path: $filePath,
-                margins: [15, 10, 15, 10],
+                margins: [5, 5, 5, 5],
                 footer: 'pdfs.reports.factures.footer',
-                format: 'A4',
-                direction: 'landscape'
             );
 
             if (!file_exists($filePath)) {
@@ -1634,29 +1644,25 @@ class CaisseController extends Controller
                 ], 500);
             }
 
-            // 🔹 Encodage
-            $pdfContent = file_get_contents($filePath);
-            $base64 = base64_encode($pdfContent);
+            $base64 = base64_encode(file_get_contents($filePath));
 
             return response()->json([
-                'result' => $result,
-                'base64' => $base64,
-                'url' => $filePath,
+                'result'   => $result,
+                'base64'   => $base64,
+                'url'      => $filePath,
                 'filename' => $fileName,
             ], 200);
 
         } catch (\Illuminate\Validation\ValidationException $e) {
-
             return response()->json([
-                'error' => 'Erreur de validation',
-                'messages' => $e->errors()
+                'error'    => 'Erreur de validation',
+                'messages' => $e->errors(),
             ], 422);
 
         } catch (\Exception $e) {
-
             return response()->json([
                 'error'   => 'Une erreur est survenue',
-                'message' => $e->getMessage()
+                'message' => $e->getMessage(),
             ], 500);
         }
     }
@@ -1670,34 +1676,36 @@ class CaisseController extends Controller
     public function print_data_caisses_by_centre_id(Request $request)
     {
         try {
-
             $centreId = $request->header('centre');
-
             if (!$centreId) {
                 return response()->json([
                     'message' => 'Centre non fourni'
                 ], 400);
             }
 
-            $start_date = \Illuminate\Support\Carbon::parse($request->input('start_date'))->startOfDay();
-            $end_date = \Illuminate\Support\Carbon::parse($request->input('end_date'))->endOfDay();
+            $validated = $request->validate([
+                'start_date' => ['required', 'date'],
+                'end_date'   => ['required', 'date', 'after_or_equal:start_date'],
+            ]);
 
-            $query = SessionElement::with([
-                'centre',
-                'creator',
-                'updater',
-                'facture.prestation.client',
-                'caisse',
-                'regulation_method'
-            ])
+            $start_date = \Illuminate\Support\Carbon::parse($validated['start_date'])->startOfDay();
+            $end_date   = \Illuminate\Support\Carbon::parse($validated['end_date'])->endOfDay();
+
+            $result = SessionElement::query()
+                ->with([
+                    'creator',
+                    'updater',
+                    'facture.prestation.client',
+                    'facture.sessionElements.regulation_method',
+                    'facture.sessionElements.regulation',
+                    'caisse',
+                    'regulation_method',
+                    'prestation',
+                ])
                 ->where('centre_id', $centreId)
-                ->whereBetween('created_at', [$start_date, $end_date]);
-
-            if ($request->filled('caisse_id')) {
-                $query->where('caisse_id', $request->caisse_id);
-            }
-
-            $result = $query->orderBy('created_at', 'ASC')->get();
+                ->whereBetween('created_at', [$start_date, $end_date])
+                ->orderBy('created_at', 'ASC')
+                ->get();
 
             if ($result->isEmpty()) {
                 return response()->json([
@@ -1705,23 +1713,22 @@ class CaisseController extends Controller
                 ], 404);
             }
 
-            $centre = Centre::find($centreId);
-            $media = $centre?->medias()->where('name', 'logo')->first();
+            $centre = Centre::with(['medias' => fn ($q) => $q->where('name', 'logo')])->find($centreId);
+            $media  = $centre?->medias->first();
 
             $data = [
                 'result' => $result,
-                'logo' => $media ? 'storage/' . $media->path . '/' . $media->filename : '',
+                'logo'   => $media ? 'storage/' . $media->path . '/' . $media->filename : '',
                 'centre' => $centre,
-                'start' => $start_date,
-                'end' => $end_date
+                'start'  => $start_date,
+                'end'    => $end_date,
             ];
 
-            // 🔹 Génération PDF
-            $fileName = 'etats-caisses-by-centre' . now()->format('YmdHis') . '.pdf';
+            $fileName   = 'etats-caisses-by-centre-' . now()->format('YmdHis') . '.pdf';
             $folderPath = 'storage/etats-caisses-by-centre';
-            $filePath = $folderPath . '/' . $fileName;
+            $filePath   = $folderPath . '/' . $fileName;
 
-            if (!file_exists($folderPath)) {
+            if (!is_dir($folderPath)) {
                 mkdir($folderPath, 0755, true);
             }
 
@@ -1730,10 +1737,9 @@ class CaisseController extends Controller
                 data: $data,
                 folderPath: $folderPath,
                 path: $filePath,
-                margins: [15, 10, 15, 10],
+                margins: [5, 5, 5, 5],
                 footer: 'pdfs.reports.factures.footer',
                 format: 'A4',
-                direction: 'landscape'
             );
 
             if (!file_exists($filePath)) {
@@ -1742,29 +1748,22 @@ class CaisseController extends Controller
                 ], 500);
             }
 
-            // 🔹 Encodage
-            $pdfContent = file_get_contents($filePath);
-            $base64 = base64_encode($pdfContent);
-
             return response()->json([
-                'result' => $result,
-                'base64' => $base64,
-                'url' => $filePath,
+                'result'   => $result,
+                'base64'   => base64_encode(file_get_contents($filePath)),
+                'url'      => $filePath,
                 'filename' => $fileName,
             ], 200);
 
         } catch (\Illuminate\Validation\ValidationException $e) {
-
             return response()->json([
-                'error' => 'Erreur de validation',
-                'messages' => $e->errors()
+                'error'    => 'Erreur de validation',
+                'messages' => $e->errors(),
             ], 422);
-
         } catch (\Exception $e) {
-
             return response()->json([
                 'error'   => 'Une erreur est survenue',
-                'message' => $e->getMessage()
+                'message' => $e->getMessage(),
             ], 500);
         }
     }
@@ -1866,79 +1865,75 @@ class CaisseController extends Controller
      * @permission CaisseController::get_sold_caisse_by_day
      * @permission_desc Imprimer le solde journalier des caisses
      */
-    public function get_sold_caisse_by_day(Request $request, $caisse_id)
+    public function get_sold_caisse_by_day(Request $request, $caisse_id = null)
     {
         try {
-
             $centreId = $request->header('centre');
-
             if (!$centreId) {
                 return response()->json([
                     'message' => 'Centre non fourni'
                 ], 400);
             }
 
-            $start_date = Carbon::parse($request->start_date)->startOfDay();
-            $end_date = Carbon::parse($request->end_date)->endOfDay();
-
-            $query = SessionCaisse::with([
-                'centre',
-                'creator',
-                'updator',
-                'utilisateur',
-                'caisse',
-            ])
-                ->where('centre_id', $centreId)
-                ->whereBetween('created_at', [$start_date, $end_date])
-                ->when($caisse_id, fn($q) => $q->where('caisse_id', $caisse_id));
-
-            \Log::info('COUNT SESSIONS', [
-                'count' => $query->count()
+            $validated = $request->validate([
+                'start_date' => ['required', 'date'],
+                'end_date'   => ['required', 'date', 'after_or_equal:start_date'],
             ]);
 
-            $result = $query->orderBy('created_at', 'ASC')->get();
+            $start_date = Carbon::parse($validated['start_date'])->startOfDay();
+            $end_date   = Carbon::parse($validated['end_date'])->endOfDay();
+
+            $result = SessionCaisse::query()
+                ->with([
+                    'creator',
+                    'updator',
+                    'utilisateur',
+                    'caisse',
+                ])
+                ->where('centre_id', $centreId)
+                ->whereBetween('created_at', [$start_date, $end_date])
+                ->when(!empty($caisse_id), fn ($q) => $q->where('caisse_id', $caisse_id))
+                ->orderBy('created_at', 'ASC')
+                ->get();
 
             if ($result->isEmpty()) {
                 return response()->json([
                     'message' => 'Aucune donnée trouvée.'
                 ], 404);
             }
-            $caisse = Caisse::where('id', $caisse_id)->first();
-            \Log::info('CAISSE TROUVÉE', [
-                'caisse' => $caisse
-            ]);
 
-            $centre = Centre::find($centreId);
-            $media = $centre?->medias()->where('name', 'logo')->first();
+            $caisse = !empty($caisse_id)
+                ? Caisse::where('id', $caisse_id)->where('centre_id', $centreId)->first()
+                : $result->first()?->caisse;
+
+            $centre = Centre::with(['medias' => fn ($q) => $q->where('name', 'logo')])->find($centreId);
+            $media  = $centre?->medias->first();
 
             $data = [
                 'caisse' => $caisse,
                 'result' => $result,
-                'logo' => $media ? 'storage/' . $media->path . '/' . $media->filename : '',
+                'logo'   => $media ? 'storage/' . $media->path . '/' . $media->filename : '',
                 'centre' => $centre,
-                'start' => $start_date,
-                'end' => $end_date
+                'start'  => $start_date,
+                'end'    => $end_date,
             ];
 
-            // 🔥 NOM FICHIER PROPRE
-            $fileName = Str::upper('SOLDE-JOURNALIE-CAISSES') . '-' . now()->format('YmdHis') . '.pdf';
+            $fileName   = Str::upper('SOLDE-JOURNALIE-CAISSES') . '-' . now()->format('YmdHis') . '.pdf';
             $folderPath = 'storage/solde-journaliers-caisses';
-            $filePath = $folderPath . '/' . $fileName;
+            $filePath   = $folderPath . '/' . $fileName;
 
-            if (!file_exists($folderPath)) {
+            if (!is_dir($folderPath)) {
                 mkdir($folderPath, 0755, true);
             }
 
-            // 🔥 GENERATION PDF
             save_browser_shot_pdf(
                 view: 'pdfs.solde-journaliers-caisses.solde-journaliers-caisses',
                 data: $data,
                 folderPath: $folderPath,
                 path: $filePath,
-                margins: [15, 10, 15, 10],
+                margins: [5, 5, 5, 5],
                 footer: 'pdfs.reports.factures.footer',
-                format: 'A4',
-                direction: 'landscape'
+
             );
 
             if (!file_exists($filePath)) {
@@ -1947,26 +1942,26 @@ class CaisseController extends Controller
                 ], 500);
             }
 
-            // 🔥 BASE64
-            $pdfContent = file_get_contents($filePath);
-            $base64 = base64_encode($pdfContent);
-
             return response()->json([
-                'result' => $result,
-                'base64' => $base64,
-                'url' => $filePath,
+                'result'   => $result,
+                'base64'   => base64_encode(file_get_contents($filePath)),
+                'url'      => $filePath,
                 'filename' => $fileName,
             ], 200);
 
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'message'  => 'Erreur de validation',
+                'messages' => $e->errors(),
+            ], 422);
         } catch (\Exception $e) {
-
             \Log::error('get_sold_caisse_by_day error', [
-                'message' => $e->getMessage()
+                'message' => $e->getMessage(),
             ]);
 
             return response()->json([
                 'message' => 'Erreur serveur',
-                'error' => $e->getMessage()
+                'error'   => $e->getMessage(),
             ], 500);
         }
     }
@@ -1980,127 +1975,133 @@ class CaisseController extends Controller
      */
     public function print_prestations_by_centre(Request $request)
     {
-        $centreId = $request->header('centre');
+        try {
+            $centreId = $request->header('centre');
+            if (!$centreId) {
+                return response()->json([
+                    'message' => 'Centre non fourni'
+                ], 400);
+            }
 
-        if (!$centreId) {
-            return response()->json([
-                'message' => 'Centre non fourni'
-            ], 400);
-        }
+            $validated = $request->validate([
+                'start_date' => ['required', 'date'],
+                'end_date'   => ['required', 'date', 'after_or_equal:start_date'],
+            ]);
 
-        $start_date = Carbon::parse($request->input('start_date'))->startOfDay();
-        $end_date = Carbon::parse($request->input('end_date'))->endOfDay();
+            $start_date = Carbon::parse($validated['start_date'])->startOfDay();
+            $end_date   = Carbon::parse($validated['end_date'])->endOfDay();
 
-        $prestations = Prestation::with([
-            'createdBy',
-            'factures.regulations.regulationMethod'
-        ])
-            ->where('centre_id', $centreId)
-            ->whereBetween('created_at', [$start_date, $end_date])
-            ->get();
+            $prestations = Prestation::query()
+                ->where('centre_id', $centreId)
+                ->whereBetween('created_at', [$start_date, $end_date])
+                ->with([
+                    'createdBy',
+                    'factures.regulations.regulationMethod',
+                ])
+                ->get();
 
-        if ($prestations->isEmpty()) {
-            return response()->json([
-                'message' => 'Aucune donnée trouvée'
-            ], 404);
-        }
+            if ($prestations->isEmpty()) {
+                return response()->json([
+                    'message' => 'Aucune donnée trouvée'
+                ], 404);
+            }
 
-        $groupedByByCreator = $prestations->groupBy(function ($prestation) {
-            return $prestation->createdBy?->id ?? 'unknown';
-        });
+            $result = [];
 
-        $result = [];
+            foreach ($prestations->groupBy(fn ($p) => $p->createdBy?->id ?? '') as $creatorId => $userPrestations) {
+                $userName = $userPrestations->first()?->createdBy?->nom_utilisateur ?? '';
+                $prestationsData = [];
+                $userTotalGeneral = 0;
 
-        foreach ($groupedByByCreator as $creatorId => $userPrestations) {
-            $user = $userPrestations->first()->createdBy;
-            $userName = $user ? ($user->nom_utilisateur) : 'Inconnu';
+                $groupedByType = $userPrestations->groupBy(
+                    fn ($p) => \App\Enums\TypePrestation::label($p->type)
+                );
 
-            $prestationsData = [];
-            $userTotalGeneral = 0;
+                foreach ($groupedByType as $typeName => $typePrestations) {
+                    $paymentMethods = [];
+                    $typeTotal = 0;
 
-            $groupedByType = $userPrestations->groupBy(function ($prestation) {
-                return $prestation->type ? \App\Enums\TypePrestation::label($prestation->type) : 'AUTRES';
-            });
+                    foreach ($typePrestations as $prestation) {
+                        foreach ($prestation->factures ?? [] as $facture) {
+                            foreach ($facture->regulations ?? [] as $regulation) {
+                                $methodName = strtoupper(trim($regulation->regulationMethod?->name ?? ''));
+                                $amount = (float) ($regulation->amount ?? 0);
 
-            foreach ($groupedByType as $typeName => $typePrestations) {
-                $paymentMethods = [];
-                $typeTotal = 0;
-
-                foreach ($typePrestations as $prestation) {
-                    foreach ($prestation->factures as $facture) {
-                        foreach ($facture->regulations as $regulation) {
-                            // Utilisation de regulationMethod en camelCase
-                            $methodName = strtoupper($regulation->regulationMethod?->name ?? 'ESPECE');
-                            $amount = $regulation->amount ?? 0;
-
-                            if (!isset($paymentMethods[$methodName])) {
-                                $paymentMethods[$methodName] = 0;
+                                if ($methodName !== '') {
+                                    $paymentMethods[$methodName] = ($paymentMethods[$methodName] ?? 0) + $amount;
+                                }
+                                $typeTotal += $amount;
                             }
-                            $paymentMethods[$methodName] += $amount;
-                            $typeTotal += $amount;
                         }
                     }
+
+                    $userTotalGeneral += $typeTotal;
+                    $prestationsData[$typeName] = [
+                        'modes'      => $paymentMethods,
+                        'total_type' => $typeTotal,
+                    ];
                 }
-                $userTotalGeneral += $typeTotal;
-                $prestationsData[$typeName] = [
-                    'modes' => $paymentMethods,
-                    'total_type' => $typeTotal
+
+                $result[] = [
+                    'user_id'       => $creatorId,
+                    'user_name'     => $userName,
+                    'prestations'   => $prestationsData,
+                    'total_general' => $userTotalGeneral,
                 ];
             }
 
-            $result[] = [
-                'user_id' => $creatorId,
-                'user_name' => $userName,
-                'prestations' => $prestationsData,
-                'total_general' => $userTotalGeneral
+            $centre = Centre::with(['medias' => fn ($q) => $q->where('name', 'logo')])->find($centreId);
+            $media  = $centre?->medias->first();
+
+            $data = [
+                'result' => $result,
+                'logo'   => $media ? 'storage/' . $media->path . '/' . $media->filename : '',
+                'centre' => $centre,
+                'start'  => $start_date,
+                'end'    => $end_date,
             ];
-        }
 
-        $centre = Centre::find($centreId);
-        $media = $centre?->medias()->where('name', 'logo')->first();
+            $fileName   = \Illuminate\Support\Str::upper('FEUILLE-ROUTE-JOURNALIERE-CAISSE') . '-' . now()->format('YmdHis') . '.pdf';
+            $folderPath = 'storage/feuille-route-journaliere-caisse';
+            $filePath   = $folderPath . '/' . $fileName;
 
-        $data = [
-            'result' => $result,
-            'logo' => $media ? 'storage/' . $media->path . '/' . $media->filename : '',
-            'centre' => $centre,
-            'start' => $start_date,
-            'end' => $end_date
-        ];
+            if (!is_dir($folderPath)) {
+                mkdir($folderPath, 0755, true);
+            }
 
-        $fileName = \Illuminate\Support\Str::upper('FEUILLE-ROUTE-JOURNALIERE-CAISSE') . '-' . now()->format('YmdHis') . '.pdf';
-        $folderPath = 'storage/feuille-route-journaliere-caisse';
-        $filePath = $folderPath . '/' . $fileName;
+            save_browser_shot_pdf(
+                view: 'pdfs.feuille-route-journaliere.feuille-route-journaliere',
+                data: $data,
+                folderPath: $folderPath,
+                path: $filePath,
+                margins: [5, 5, 5, 5],
+                footer: 'pdfs.reports.factures.footer',
+            );
 
-        if (!file_exists($folderPath)) {
-            mkdir($folderPath, 0755, true);
-        }
+            if (!file_exists($filePath)) {
+                return response()->json([
+                    'message' => 'Le fichier PDF n\'a pas été généré.'
+                ], 500);
+            }
 
-        save_browser_shot_pdf(
-            view: 'pdfs.feuille-route-journaliere.feuille-route-journaliere',
-            data: $data,
-            folderPath: $folderPath,
-            path: $filePath,
-            margins: [10, 10, 10, 10],
-            footer: 'pdfs.reports.factures.footer',
-            format: 'A5',
-            direction: 'landscape'
-        );
-
-        if (!file_exists($filePath)) {
             return response()->json([
-                'message' => 'Le fichier PDF n\'a pas été généré.'
+                'result'   => $result,
+                'base64'   => base64_encode(file_get_contents($filePath)),
+                'url'      => $filePath,
+                'filename' => $fileName,
+            ], 200);
+
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'message'  => 'Erreur de validation',
+                'messages' => $e->errors(),
+            ], 422);
+        } catch (\Exception $e) {
+            return response()->json([
+                'message' => 'Une erreur est survenue lors de la génération du rapport.',
+                'error'   => $e->getMessage(),
             ], 500);
         }
-
-        $pdfContent = file_get_contents($filePath);
-        $base64 = base64_encode($pdfContent);
-
-        return response()->json([
-            'result' => $result,
-            'base64' => $base64,
-            'url' => $filePath,
-            'filename' => $fileName,
-        ], 200);
     }
 
 

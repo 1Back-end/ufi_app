@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
     <meta charset="UTF-8">
-    <title>ETATS JOURNALIERS DES ASSURANCES</title>
+    <title>ETATS JOURNALIERS DES PRESTATIONS</title>
 
     <style>
         {!! $bootstrap !!}

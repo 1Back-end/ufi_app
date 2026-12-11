@@ -433,6 +433,8 @@ Route::middleware(['activity'])->group(function () {
         Route::get('consultants/duplicates', [ConsultantController::class, 'getDuplicates']);
         Route::post('consultants/merge_duplicates', [ConsultantController::class, 'mergeConsultantDuplicates']);
         Route::get('clients_duplicates', [ClientController::class, 'getDuplicates']);
+        Route::get('societes_duplicates', [SocieteController::class, 'getSocieteDuplicates']);
+        Route::post('/societes/merge_duplicates', [SocieteController::class, 'mergeDuplicates']);
         Route::post('clients/merge_duplicates', [ClientController::class, 'mergeDuplicates']);
         Route::get('/consultants/{consultantId}/disponibilites', [ConsultantController::class, 'get_disponibilite_by_consultant']);
 
@@ -711,6 +713,7 @@ Route::middleware(['activity'])->group(function () {
         Route::post('/change-status-print', [PrestationController::class, 'statusExamen']);
 
 
+        Route::get('rapports/factures_reglees', [PrestationController::class, 'get_facture_paid_by_day']);
         Route::get('rapports/factures_reglees', [PrestationController::class, 'get_facture_paid_by_day']);
 
         Route::post('/upload-data', UploadExistingDataController::class);

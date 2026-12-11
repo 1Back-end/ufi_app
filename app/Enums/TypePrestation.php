@@ -67,6 +67,7 @@ enum TypePrestation: int
             self::LABORATOIR => 'examens',
             self::PRODUITS => 'products',
             self::HOSPITALISATION => 'hospitalisations',
+            self::CAMPAGNE => 'campagnes',
             default => 'Inconnu',
         };
     }
