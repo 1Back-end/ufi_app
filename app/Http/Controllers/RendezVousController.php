@@ -63,7 +63,7 @@ class RendezVousController extends Controller
             })
 
             ->when($request->filled('start_date') && $request->filled('end_date'), function($q) use ($request) {
-                $q->whereBetween('date_expiration', [
+                $q->whereBetween('created_at', [
                     \Carbon\Carbon::parse($request->start_date)->startOfDay(),
                     \Carbon\Carbon::parse($request->end_date)->endOfDay()
                 ]);
