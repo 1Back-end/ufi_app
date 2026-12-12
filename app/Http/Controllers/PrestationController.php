@@ -2922,6 +2922,180 @@ class PrestationController extends Controller
         }
     }
 
+    /**
+     * Update the status of exams for specified prestations.
+     *
+     * @param Request $request
+     *
+     * @return JsonResponse
+     *
+     * @permission PrestationController::get_facture_by_users
+     * @permission_desc Imprimer l'état des factures par caissier(è)
+     * @throws Throwable
+     */
+    public function get_facture_by_users(Request $request)
+    {
+        DB::beginTransaction();
+
+        try {
+            $user = $request->user();
+
+            if (!$user) {
+                DB::rollBack();
+                return response()->json([
+                    'message' => 'Utilisateur non authentifié.'
+                ], 401);
+            }
+
+            $prestations = Prestation::with([
+                'factures.regulations',
+                'client',
+                'consultant',
+                'prestationables',
+                'centre',
+                'priseCharge',
+                'payableBy'
+            ])
+                ->where('centre_id', $request->header('centre'))
+                ->whereHas('factures', function ($q) use ($user) {
+                    $q->where('created_by', $user->id);
+                });
+
+            $titreParts = ["Utilisateur : {$user?->nom_utilisateur}"];
+
+            if ($request->filled('status')) {
+                if ($request->status === 'regle') {
+                    $prestations->where('regulated', 2);
+                    $titreParts[] = "Facturés réglés";
+                } elseif ($request->status === 'non_regle') {
+                    $prestations->whereIn('regulated', [0, 1, 5]);
+                    $titreParts[] = "Facturés non réglés";
+                }
+            } elseif (!$request->filled('date_reglement_start')) {
+                $titreParts[] = "Réglés et Non réglés";
+            }
+
+            if ($request->filled('payment_type')) {
+                $paymentType = $request->payment_type;
+                if ($paymentType === 'prise_en_charge') {
+                    $prestations->whereHas('priseCharge');
+                    $titreParts[] = "Prise en charge";
+                } elseif ($paymentType === 'client_tiers') {
+                    $prestations->whereHas('payableBy');
+                    $titreParts[] = "Client tiers";
+                } elseif ($paymentType === 'comptant') {
+                    $prestations->whereDoesntHave('priseCharge')
+                        ->whereNull('payable_by');
+                    $titreParts[] = "Comptant";
+                }
+            }
+
+            if ($request->filled('facture_start') && $request->filled('facture_end')) {
+                $startFacture = Carbon::parse($request->facture_start)->startOfDay();
+                $endFacture   = Carbon::parse($request->facture_end)->endOfDay();
+
+                $prestations->whereHas('factures', function ($q) use ($startFacture, $endFacture, $user) {
+                    $q->where('created_by', $user->id)
+                        ->whereBetween('created_at', [$startFacture, $endFacture]);
+                });
+
+                $titreParts[] = "Factures du {$startFacture->format('d/m/Y')} au {$endFacture->format('d/m/Y')}";
+            }
+
+            if ($request->filled('prestation_start') && $request->filled('prestation_end')) {
+                $startPresta = Carbon::parse($request->prestation_start)->startOfDay();
+                $endPresta   = Carbon::parse($request->prestation_end)->endOfDay();
+                $prestations->whereBetween('prestations.created_at', [$startPresta, $endPresta]);
+                $titreParts[] = "Prestations du {$startPresta->format('d/m/Y')} au {$endPresta->format('d/m/Y')}";
+            }
+
+            if ($request->filled('date_reglement_start') && $request->filled('date_reglement_end')) {
+                $startReg = Carbon::parse($request->date_reglement_start)->startOfDay();
+                $endReg   = Carbon::parse($request->date_reglement_end)->endOfDay();
+                $factureIds = \App\Models\Regulation::whereBetween('date', [$startReg, $endReg])
+                    ->pluck('facture_id');
+                $prestations->whereHas('factures', function ($q) use ($factureIds, $user) {
+                    $q->where('created_by', $user->id)
+                        ->whereIn('id', $factureIds);
+                });
+
+                $titreParts[] = "Règlements du {$startReg->format('d/m/Y')} au {$endReg->format('d/m/Y')}";
+            }
+
+            if (!$request->filled('facture_start') && !$request->filled('prestation_start') && !$request->filled('date_reglement_start')) {
+                $todayStart = Carbon::today()->startOfDay();
+                $todayEnd   = Carbon::today()->endOfDay();
+                $prestations->whereBetween('prestations.created_at', [$todayStart, $todayEnd]);
+                $titreParts[] = "Prestations du jour ({$todayStart->format('d/m/Y')})";
+            }
+
+            $prestations = $prestations->orderBy('created_at', 'ASC')->get();
+
+            if ($prestations->isEmpty()) {
+                DB::rollBack();
+                return response()->json([
+                    'message' => 'Aucune donnée trouvée.'
+                ], 404);
+            }
+
+            $centre = Centre::find($request->header('centre'));
+            $media  = $centre?->medias()->where('name', 'logo')->first();
+            $titre  = implode(" - ", $titreParts);
+
+            $data = [
+                'prestations' => $prestations,
+                'logo'        => $media ? 'storage/' . $media->path . '/' . $media->filename : '',
+                'centre'      => $centre,
+                'titre'       => $titre,
+                'user'        => $user,
+                'request'     => $request,
+            ];
+
+            $fileName   = strtoupper('prestations-utilisateur-' . $user->id . '-' . now()->format('YmdHis') . '.pdf');
+            $folderPath = 'storage/prestations-clients';
+            $filePath   = $folderPath . '/' . $fileName;
+
+            if (!file_exists($folderPath)) {
+                mkdir($folderPath, 0755, true);
+            }
+            $footer = 'pdfs.reports.factures.footer';
+
+            save_browser_shot_pdf(
+                view: 'pdfs.prestations-clients-regles-users.prestations-clients-regles-users',
+                data: $data,
+                folderPath: $folderPath,
+                path: $filePath,
+                margins: [5, 5, 5, 5],
+                footer: $footer
+            );
+
+            if (!file_exists($filePath)) {
+                DB::rollBack();
+                return response()->json(['message' => 'Le fichier PDF n\'a pas été généré.'], 500);
+            }
+
+            DB::commit();
+
+            $pdfContent = file_get_contents($filePath);
+            $base64     = base64_encode($pdfContent);
+
+            return response()->json([
+                'prestations' => $prestations,
+                'user'        => $user,
+                'base64'      => $base64,
+                'url'         => $filePath,
+                'filename'    => $fileName,
+            ], 200);
+
+        } catch (\Exception $e) {
+            DB::rollBack();
+            return response()->json([
+                'message' => 'Une erreur est survenue lors de la génération du rapport.',
+                'error'   => $e->getMessage()
+            ], 500);
+        }
+    }
+
 
     /**
      * Update the status of exams for specified prestations.

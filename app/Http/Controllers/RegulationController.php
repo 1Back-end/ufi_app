@@ -512,7 +512,7 @@ class RegulationController extends Controller
 
         $totalPayeFacture = (float) $facture->regulations()
             ->where('regulations.state', '!=', StatusRegulation::CANCELLED->value)
-            ->sum('regulations.amount');
+            ->sum('regulations.amount') / 100;
 
         $montantAttendu = (float) ($facture->amount ?? 0);
 
@@ -790,7 +790,7 @@ class RegulationController extends Controller
 
         $amount = (float) $facture->regulations()
             ->where('regulations.state', '!=', StatusRegulation::CANCELLED->value)
-            ->sum('regulations.amount');
+            ->sum('regulations.amount') / 100;
 
         $totalRegle = $amount;
 
