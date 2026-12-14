@@ -111,13 +111,14 @@ class SocieteController extends Controller
         ], Response::HTTP_ACCEPTED);
     }
 
+
+    private const SIMILARITY_THRESHOLD = 0.8;
     /**
      * @return JsonResponse
      *
      * @permission SocieteController::getSocieteDuplicates
      * @permission_desc Afficher la liste des sociétées en doublons
      */
-    private const SIMILARITY_THRESHOLD = 0.8;
     public function getSocieteDuplicates(Request $request)
     {
         $societes = Societe::with(['createBy', 'updatedBy'])
