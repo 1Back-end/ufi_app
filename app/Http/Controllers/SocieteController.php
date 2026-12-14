@@ -128,17 +128,17 @@ class SocieteController extends Controller
 
         if ($societes->isEmpty()) {
             return response()->json([
-                'data' => [], 'total_groupes' => 0, 'total_societes' => 0,
+                'data'           => [],
+                'total_groupes'  => 0,
+                'total_societes' => 0,
             ]);
         }
 
         $count  = $societes->count();
         $tokens = [];
-        $niu    = [];
 
         foreach ($societes as $i => $s) {
             $tokens[$i] = $this->nameTokens($s->nom_soc_cli);
-            $niu[$i]    = $this->normalizeNiu($s->num_contrib_soc_cli);
         }
 
         $parent = range(0, $count - 1);
@@ -159,23 +159,15 @@ class SocieteController extends Controller
             }
         };
 
-        $niuBuckets = [];
-        foreach ($niu as $i => $key) {
-            if ($key !== '') {
-                $niuBuckets[$key][] = $i;
-            }
-        }
-        foreach ($niuBuckets as $indices) {
-            for ($k = 1, $n = count($indices); $k < $n; $k++) {
-                $union($indices[0], $indices[$k]);
-            }
-        }
-
+        // Blocage par préfixes (3 et 4 caractères) uniquement sur nom_soc_cli
         $blocks = [];
         foreach ($tokens as $i => $words) {
             foreach ($words as $w) {
                 if (strlen($w) >= 4) {
-                    $blocks[substr($w, 0, 4)][$i] = true;
+                    $blocks['p4:' . substr($w, 0, 4)][$i] = true;
+                }
+                if (strlen($w) >= 3) {
+                    $blocks['p3:' . substr($w, 0, 3)][$i] = true;
                 }
             }
         }
@@ -186,6 +178,7 @@ class SocieteController extends Controller
             if ($n < 2) {
                 continue;
             }
+
             for ($a = 0; $a < $n - 1; $a++) {
                 for ($b = $a + 1; $b < $n; $b++) {
                     $i = $ids[$a];
@@ -201,6 +194,7 @@ class SocieteController extends Controller
                 }
             }
         }
+
         $groups = [];
         for ($i = 0; $i < $count; $i++) {
             $groups[$find($i)][] = $societes[$i];
@@ -257,37 +251,46 @@ class SocieteController extends Controller
 
         [$short, $long] = strlen($a) <= strlen($b) ? [$a, $b] : [$b, $a];
 
-        if (strlen($short) === 1) {
+        if (strlen($short) === 1 && strlen($long) >= 4) {
             return str_starts_with($long, $short);
         }
 
-        if (strlen($short) >= 3 && str_starts_with($long, $short)) {
+        if (strlen($short) >= 4 && str_starts_with($long, $short)) {
             return true;
         }
 
-        return strlen($short) >= 6 && levenshtein($a, $b) <= 1;
+        if (strlen($short) >= 5 && levenshtein($a, $b) === 1) {
+            return true;
+        }
+
+        return false;
     }
 
     private function namesSimilar(array $a, array $b): bool
     {
-        if (count($a) < 2 || count($b) < 2) {
-            return $a === $b && count($a) === 1;
+        if (empty($a) || empty($b)) {
+            return false;
+        }
+
+        if (count($a) === 1 && count($b) === 1) {
+            return $this->tokensMatch($a[0], $b[0]);
         }
 
         $usedB    = [];
         $matchedA = [];
-        $matches  = 0;
+        $matches  = 0.0;
 
         foreach ($a as $i => $wa) {
             foreach ($b as $j => $wb) {
                 if (!isset($usedB[$j]) && $wa === $wb) {
-                    $usedB[$j] = true;
+                    $usedB[$j]    = true;
                     $matchedA[$i] = true;
-                    $matches++;
+                    $matches     += 1.0;
                     break;
                 }
             }
         }
+
         foreach ($a as $i => $wa) {
             if (isset($matchedA[$i])) {
                 continue;
@@ -295,33 +298,26 @@ class SocieteController extends Controller
             foreach ($b as $j => $wb) {
                 if (!isset($usedB[$j]) && $this->tokensMatch($wa, $wb)) {
                     $usedB[$j] = true;
-                    $matches++;
+                    $matches  += 0.85;
                     break;
                 }
             }
         }
 
-        $score = $matches / max(count($a), count($b));
+        $minCount = min(count($a), count($b));
+        $maxCount = max(count($a), count($b));
 
-        return $matches >= 2 && $score >= self::SIMILARITY_THRESHOLD;
-    }
+        $scoreAgainstMax = $matches / $maxCount;
+        $scoreAgainstMin = $matches / $minCount;
 
-    private function normalizeNiu(?string $value): string
-    {
-        if (!$value) {
-            return '';
+        if ($minCount === 1) {
+            return $matches >= 0.85 && $scoreAgainstMax >= 0.5;
         }
 
-        $value = Str::upper(Str::ascii($value));
-        $value = preg_replace('/[^A-Z0-9]/', '', $value);
-
-        if (strlen($value) < 5
-            || in_array($value, ['NA', 'NULL', 'AUCUN', 'NEANT'], true)
-            || preg_match('/^(.)\1+$/', $value)) {
-            return '';
-        }
-
-        return $value;
+        return $matches >= 1.7 && (
+                $scoreAgainstMax >= self::SIMILARITY_THRESHOLD
+                || ($scoreAgainstMin === 1.0 && $matches >= 2.0)
+            );
     }
 
     /**
