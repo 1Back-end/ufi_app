@@ -7,7 +7,6 @@ enum TypeVisitePrestation: string
     case MEDICALE = 'medical';
     case SYSTEMATIQUE = 'systematic';
     case EMBAUCHE = 'hiring';
-    CASE CAMPAGNES = 'campaigns';
 
     public static function toArray(): array
     {
@@ -15,7 +14,6 @@ enum TypeVisitePrestation: string
             self::MEDICALE->value => 'Visite médicale',
             self::SYSTEMATIQUE->value => 'Visite systématique',
             self::EMBAUCHE->value => 'Visite d\'embauche',
-            self::CAMPAGNES->value => 'Campagnes',
         ];
     }
 
@@ -25,8 +23,7 @@ enum TypeVisitePrestation: string
             self::MEDICALE->value => 'Visite médicale',
             self::SYSTEMATIQUE->value => 'Visite systématique',
             self::EMBAUCHE->value => 'Visite d\'embauche',
-            self::CAMPAGNES->value => 'Campagnes',
-            default => 'Autres',
+            default => 'Campagnes',
         };
     }
 }
