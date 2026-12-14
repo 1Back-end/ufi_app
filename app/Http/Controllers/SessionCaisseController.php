@@ -70,7 +70,6 @@ class SessionCaisseController extends Controller
             ]);
         }
 
-        // 🔹 FILTRE RECHERCHE
         if ($request->filled('search')) {
             $search = $request->input('search');
             $query->where(function ($q) use ($search) {
@@ -125,11 +124,8 @@ class SessionCaisseController extends Controller
         ])->where('id', $id)
             ->where('centre_id', $centreId);
 
-        // 🔹 Gestion permissions
         if ($auth->can('view_all_sessions_caisses')) {
-            // accès complet, rien à filtrer
         } elseif ($auth->can('view_my_sessions_caisses')) {
-            // accès limité aux caisses de l'utilisateur dans ce centre
             $caisseIds = Caisse::where('user_id', $auth->id)
                 ->where('centre_id', $centreId)
                 ->pluck('id');
@@ -201,7 +197,6 @@ class SessionCaisseController extends Controller
             ]);
         }
 
-        // 🔹 RECHERCHE
         if ($request->filled('search')) {
             $search = $request->input('search');
             $query->where(function ($q) use ($search) {
@@ -263,8 +258,6 @@ class SessionCaisseController extends Controller
         }
         if ($request->filled('search')) {
             $search = $request->input('search');
-            Log::debug("Recherche effectuée par l'utilisateur {$user->id} : '{$search}'");
-
             $query->where(function ($q) use ($search) {
                 $q->where('status', 'like', "%$search%")
                     ->orWhere('code', 'like', "%$search%")
@@ -329,7 +322,6 @@ class SessionCaisseController extends Controller
 
         if ($request->filled('search')) {
             $search = $request->input('search');
-            Log::debug("Recherche effectuée par l'utilisateur {$user->id} : '{$search}'");
 
             $query->where(function ($q) use ($search) {
                 $q->where('status', 'like', "%{$search}%")

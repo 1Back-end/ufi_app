@@ -1,8 +1,8 @@
 <?php
 
 namespace App\Http\Controllers;
-
 use App\Enums\SessionCaisseStatus;
+use App\Enums\SessionElementStatus;
 use App\Enums\StateFacture;
 use App\Enums\StatusRegulation;
 use App\Enums\TypePrestation;
@@ -27,6 +27,7 @@ use App\Models\SpecialRegulation;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use App\Rules\ValidateAmountForRegulateFactureRule;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
@@ -35,7 +36,7 @@ use Symfony\Component\HttpFoundation\Response;
 
 
 /**
- * @permission_category Gestion des règlements
+ * @permission_category Gestion des encaissements
  * @permission_module Gestion des prestations
  */
 class RegulationController extends Controller
@@ -46,13 +47,13 @@ class RegulationController extends Controller
      * @return JsonResponse
      *
      * @permission RegulationController::store
-     * @permission_desc Enregistrer une regulation
+     * @permission_desc Effectuer un encaissement
      */
     public function store(RegulationRequest $request)
     {
         $auth = auth()->user();
         $centreId = $request->header('centre');
-        $facture = Facture::find($request->input('facture_id'));
+        $facture = Facture::with('prestation')->find($request->input('facture_id'));
 
         if (!$facture) {
             return response()->json([
@@ -84,14 +85,26 @@ class RegulationController extends Controller
             ], 403);
         }
 
-        if (!\Carbon\Carbon::parse($session->ouverture_ts)->isToday()) {
+        if (!Carbon::parse($session->ouverture_ts)->isToday()) {
             return response()->json([
                 'message' => 'Impossible d\'encaisser : la session de caisse active appartient à un jour précédent. Veuillez clôturer cette session et en ouvrir une nouvelle pour aujourd\'hui.'
             ], 403);
         }
 
-        foreach ($request->input('regulations') as $index => $reg) {
-            $method = \App\Models\RegulationMethod::find($reg['method']);
+        $prestationDateRaw = $facture->prestation?->date
+            ?? $facture->prestation?->created_at
+            ?? $facture->created_at;
+
+        $isPriorPrestation = $prestationDateRaw
+            ? !Carbon::parse($prestationDateRaw)->isToday()
+            : false;
+
+        $elementStatus = $isPriorPrestation
+            ? SessionElementStatus::SOLDE_FACTURE_ANTERIEURE
+            : SessionElementStatus::NORMAL;
+
+        foreach ($request->input('regulations') as $reg) {
+            $method = RegulationMethod::find($reg['method']);
 
             if (!$method || !$method->active) {
                 return response()->json([
@@ -114,38 +127,57 @@ class RegulationController extends Controller
                     'message' => "Le mode de règlement {$method->name} ne nécessite ni n'accepte de numéro de téléphone ni de référence."
                 ], 422);
             }
-
-            $regulation = Regulation::create([
-                'facture_id' => $request->input('facture_id'),
-                'regulation_method_id' => $reg['method'],
-                'centre_id' => $centreId,
-                'amount' => $reg['amount'],
-                'date' => now(),
-                'type' => $request->input('type'),
-                'comment' => $reg['comment'] ?? null,
-                'reason' => $reg['reason'] ?? null,
-                'phone' => $reg['phone'] ?? null,
-                'reference' => $reg['reference'] ?? null,
-                'is_client' => true,
-            ]);
-
-            \App\Models\SessionElement::create([
-                'session_id' => $session->id,
-                'facture_id' => $facture->id,
-                'prestation_id' => $facture->prestation_id,
-                'montant' => $reg['amount'],
-                'regulation_id' => $regulation->id,
-                'caisse_id' => $session->caisse_id,
-                'created_by' => $auth->id,
-                'updated_by' => $auth->id,
-                'centre_id' => $centreId,
-                'regulation_method_id' => $reg['method'],
-            ]);
-
-            $session->increment('solde', $reg['amount']);
-            $session->increment('sold_without_small_change', $reg['amount']);
-            $session->increment('current_sold', $reg['amount']);
         }
+
+        DB::transaction(function () use (
+            $request,
+            $facture,
+            $centreId,
+            $session,
+            $auth,
+            $isPriorPrestation,
+            $elementStatus
+        ) {
+            $lockedSession = SessionCaisse::lockForUpdate()->findOrFail($session->id);
+
+            foreach ($request->input('regulations') as $reg) {
+                $regulation = Regulation::create([
+                    'facture_id' => $request->input('facture_id'),
+                    'regulation_method_id' => $reg['method'],
+                    'centre_id' => $centreId,
+                    'amount' => $reg['amount'],
+                    'date' => now(),
+                    'type' => $request->input('type'),
+                    'comment' => $reg['comment'] ?? null,
+                    'reason' => $reg['reason'] ?? null,
+                    'phone' => $reg['phone'] ?? null,
+                    'reference' => $reg['reference'] ?? null,
+                    'is_client' => true,
+                ]);
+
+                SessionElement::create([
+                    'session_id' => $lockedSession->id,
+                    'facture_id' => $facture->id,
+                    'prestation_id' => $facture->prestation_id,
+                    'montant' => $reg['amount'],
+                    'status' => $elementStatus->value,
+                    'regulation_id' => $regulation->id,
+                    'caisse_id' => $lockedSession->caisse_id,
+                    'created_by' => $auth->id,
+                    'updated_by' => $auth->id,
+                    'centre_id' => $centreId,
+                    'regulation_method_id' => $reg['method'],
+                ]);
+
+                if ($isPriorPrestation) {
+                    $lockedSession->increment('amount_account', $reg['amount']);
+                } else {
+                    $lockedSession->increment('solde', $reg['amount']);
+                    $lockedSession->increment('sold_without_small_change', $reg['amount']);
+                    $lockedSession->increment('current_sold', $reg['amount']);
+                }
+            }
+        });
 
         $this->validatedFacture($facture, update: true);
 
@@ -172,56 +204,103 @@ class RegulationController extends Controller
             ], 400);
         }
 
+        $selectedMethod = RegulationMethod::find($request->input('regulation_method_id'));
+        $requiresPhone = (bool) ($selectedMethod?->phone_method);
+
         $request->validate([
             'regulation_method_id' => ['required', 'exists:regulation_methods,id'],
-            'amount' => ['required', 'integer', new ValidateAmountForRegulateFactureRule($regulation->facture_id, $request->post('type'), $regulation->id)],
+            'amount' => [
+                'required',
+                'integer',
+                new ValidateAmountForRegulateFactureRule(
+                    $regulation->facture_id,
+                    $request->input('type'),
+                    $regulation->id
+                ),
+            ],
             'reason' => ['nullable', 'string', 'max:255'],
             'comment' => ['nullable', 'string', 'max:255'],
             'type' => ['required', new Enum(TypeRegulation::class)],
-            'phone' => [Rule::requiredIf(RegulationMethod::find($request->post('regulation_method_id'))->phone_method)],
-            'reference' => [Rule::requiredIf(RegulationMethod::find($request->post('regulation_method_id'))->phone_method)],
+            'phone' => [Rule::requiredIf($requiresPhone)],
+            'reference' => [Rule::requiredIf($requiresPhone)],
         ]);
 
-        $oldAmount = $regulation->amount;
-        $newAmount = $request->post('amount');
+        $oldAmount = (int) $regulation->amount;
+        $newAmount = (int) $request->input('amount');
         $diff = $newAmount - $oldAmount;
 
-        $regulation->update([
-            'regulation_method_id' => $request->post('regulation_method_id'),
-            'amount' => $request->post('amount'),
-            'reason' => $request->post('reason'),
-            'comment' => $request->post('comment'),
-            'type' => $request->post('type'),
-            'phone' => $request->input('phone'),
-            'reference' => $request->input('reference'),
-            'is_client' => true,
-        ]);
+        $regulation->loadMissing('facture.prestation');
+        $prestationCreatedAt = $regulation->facture?->prestation?->created_at;
+        $isPriorPrestation = $prestationCreatedAt
+            ? !Carbon::parse($prestationCreatedAt)->isToday()
+            : false;
 
-        $sessionElement = SessionElement::where('regulation_id', $regulation->id)
-            ->where('centre_id', $centreId)
-            ->first();
-
-        if ($sessionElement) {
-            $sessionElement->update([
-                'montant' => $newAmount,
-                'regulation_method_id' => $regulation->regulation_method_id,
+        DB::transaction(function () use (
+            $request,
+            $regulation,
+            $centreId,
+            $newAmount,
+            $diff,
+            $isPriorPrestation
+        ) {
+            $regulation->update([
+                'regulation_method_id' => $request->input('regulation_method_id'),
+                'amount' => $newAmount,
+                'reason' => $request->input('reason'),
+                'comment' => $request->input('comment'),
+                'type' => $request->input('type'),
+                'phone' => $request->input('phone'),
+                'reference' => $request->input('reference'),
+                'is_client' => true,
             ]);
 
-            if ($diff != 0) {
-                $session = SessionCaisse::find($sessionElement->session_id);
-                if ($session) {
-                    if ($diff > 0) {
-                        $session->increment('solde', $diff);
-                        $session->increment('sold_without_small_change', $diff);
-                        $session->increment('current_sold', $diff);
-                    } else {
-                        $session->decrement('solde', abs($diff));
-                        $session->decrement('sold_without_small_change', abs($diff));
-                        $session->decrement('current_sold', abs($diff));
+            $sessionElement = SessionElement::where('regulation_id', $regulation->id)
+                ->where('centre_id', $centreId)
+                ->first();
+
+            if ($sessionElement) {
+                $currentStatus = $sessionElement->status instanceof SessionElementStatus
+                    ? $sessionElement->status
+                    : SessionElementStatus::tryFrom((string) $sessionElement->status);
+
+                $isAccountElement = $isPriorPrestation
+                    || ($currentStatus?->isAccountOrPrior() ?? false);
+
+                $targetStatus = $isAccountElement
+                    ? ($currentStatus?->isAccountOrPrior() ? $currentStatus : SessionElementStatus::SOLDE_FACTURE_ANTERIEURE)
+                    : SessionElementStatus::NORMAL;
+
+                $sessionElement->update([
+                    'montant' => $newAmount,
+                    'regulation_method_id' => $regulation->regulation_method_id,
+                    'status' => $targetStatus->value,
+                ]);
+
+                if ($diff !== 0 && $sessionElement->session_id) {
+                    $session = SessionCaisse::lockForUpdate()->find($sessionElement->session_id);
+
+                    if ($session) {
+                        if ($isAccountElement) {
+                            if ($diff > 0) {
+                                $session->increment('amount_account', $diff);
+                            } else {
+                                $session->decrement('amount_account', abs($diff));
+                            }
+                        } else {
+                            if ($diff > 0) {
+                                $session->increment('solde', $diff);
+                                $session->increment('sold_without_small_change', $diff);
+                                $session->increment('current_sold', $diff);
+                            } else {
+                                $session->decrement('solde', abs($diff));
+                                $session->decrement('sold_without_small_change', abs($diff));
+                                $session->decrement('current_sold', abs($diff));
+                            }
+                        }
                     }
                 }
             }
-        }
+        });
 
         $this->validatedFacture($regulation->facture, false, true);
 
@@ -240,35 +319,69 @@ class RegulationController extends Controller
      */
     public function cancel(Regulation $regulation, Request $request)
     {
-        $auth = $request->user();
         $centreId = $request->header('centre');
 
         $request->validate([
             'reason' => 'required|string|max:255',
         ]);
 
-        $regulation->update([
-            'state' => StatusRegulation::CANCELLED,
-            'reason' => $request->input('reason')
-        ]);
+        $regulation->loadMissing('facture.prestation');
+        $prestationCreatedAt = $regulation->facture?->prestation?->created_at;
+        $isPriorPrestation = $prestationCreatedAt
+            ? !Carbon::parse($prestationCreatedAt)->isToday()
+            : false;
 
-        $amount = $regulation->amount;
+        $amount = (int) $regulation->amount;
+        $facture = $regulation->facture;
 
-        $sessionElement = \App\Models\SessionElement::where('regulation_id', $regulation->id)
-            ->where('centre_id', $centreId)
-            ->first();
+        DB::transaction(function () use (
+            $request,
+            $regulation,
+            $centreId,
+            $amount,
+            $isPriorPrestation
+        ) {
+            $regulation->update([
+                'state' => StatusRegulation::CANCELLED,
+                'reason' => $request->input('reason'),
+            ]);
 
-        if ($sessionElement) {
-            $session = \App\Models\SessionCaisse::find($sessionElement->session_id);
-            if ($session && $session->centre_id == $centreId) {
-                $session->decrement('solde', $amount);
-                $session->decrement('current_sold', $amount);
-                $session->decrement('sold_without_small_change', $amount);
+            $sessionElement = SessionElement::where('regulation_id', $regulation->id)
+                ->where('centre_id', $centreId)
+                ->first();
+
+            if ($sessionElement) {
+                $currentStatus = $sessionElement->status instanceof SessionElementStatus
+                    ? $sessionElement->status
+                    : SessionElementStatus::tryFrom((string) $sessionElement->status);
+
+                $isAccountElement = $isPriorPrestation
+                    || ($currentStatus?->isAccountOrPrior() ?? false);
+
+                if ($sessionElement->session_id) {
+                    $session = SessionCaisse::lockForUpdate()
+                        ->where('id', $sessionElement->session_id)
+                        ->where('centre_id', $centreId)
+                        ->first();
+
+                    if ($session) {
+                        if ($isAccountElement) {
+                            $session->decrement('amount_account', $amount);
+                        } else {
+                            $session->decrement('solde', $amount);
+                            $session->decrement('current_sold', $amount);
+                            $session->decrement('sold_without_small_change', $amount);
+                        }
+                    }
+                }
+
+                $sessionElement->delete();
             }
-            $sessionElement->delete();
-        }
-        $this->validatedFacture($regulation->facture, false, true);
-        $regulation->delete();
+
+            $regulation->delete();
+        });
+
+        $this->validatedFacture($facture, false, true);
 
         return response()->json([
             'message' => 'Régulation annulée avec succès'

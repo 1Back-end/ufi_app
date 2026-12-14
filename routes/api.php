@@ -266,37 +266,18 @@ Route::middleware(['activity'])->group(function () {
         Route::post('/factures/motif-contentieux', [PrestationController::class, 'saveMotifContentieux']);
         Route::post('/factures/reset-validation', [PrestationController::class, 'resetValidationFactures']);
 
+        Route::apiResource('assureurs',AssureurController::class);
+        Route::patch('assureurs/{id}/is_active', [FournisseurController::class, 'update_status']);
+        Route::get('principal_assurances', [AssureurController::class, 'getAssureursPrincipaux']);
+        Route::get('assureurs/{id}/quotation-code', [AssureurController::class, 'getQuotationCode']);
+        Route::get('assureurs/{id}/hospitalisations', [AssureurController::class, 'getHospitalisations']);
 
 
 
 
 
-        Route::controller(QuotationController::class)->prefix('quotations')->group(function () {
-            Route::get('/list', 'index');
-            Route::post('/create', 'store');
-            route::get('/get_by_id/{id}', 'show');
-            Route::put('/edit/{id}', 'update');
-            Route::delete('/delete/{id}', 'destroy');
-            Route::get('/quotations-data', 'getAllCodes');
-            Route::get('/quotations-data-code', 'getAllCodesAndTaux');
-        });
-        Route::controller(AssureurController::class)->prefix('assureurs')->group(function () {
-            route::get('/list', 'index');
-            Route::post('/create', 'store');
-            Route::get('/get_by_id/{id}', 'show');
-            Route::put('/edit/{id}', 'update');
-            Route::delete('/delete/{id}', 'destroy');
-            Route::get('/assureurs-principaux', 'getAssureursPrincipaux');
-            Route::delete('/delete/{id}', 'delete');
-            Route::put('update_status/{id}/status/{status}', 'updateStatus');
-            Route::get('/export-assureurs', 'export');
-            Route::get('/search', 'search');
-            Route::get('/search-and-export', 'searchAndExport');
-            Route::get('/get_data', 'listIdName');
-            Route::get('/{id}/quotation-code', 'getQuotationCode');
-            Route::get('/{id}/hospitalisations', 'getHospitalisations');
-            Route::post('/import', 'import');
-        });
+
+
 
 
         Route::apiResource('prise_en_charges',PriseEnChargeController::class);
@@ -404,6 +385,18 @@ Route::middleware(['activity'])->group(function () {
         Route::get('print_soins_list', [SoinsController::class, 'Tarfication_Soins']);
 
 
+        Route::apiResource('type_consultants', TypeconsultationController::class);
+        Route::patch('type_consultants/{id}/status', [TypeconsultationController::class, 'updateStatus']);
+
+        Route::apiResource('consultations', ConsultationController::class);
+        Route::patch('consultations/{id}/status', [ConsultationController::class, 'updateStatus']);
+        Route::get('print_consultations_list', [ConsultationController::class, 'Tarifications']);
+
+        Route::apiResource('quotations', QuotationController::class);
+        Route::patch('quotations/{id}/status',[QuotationController::class, 'update_status']);
+        Route::get('/quotations-data-code',[QuotationController::class, 'getAllCodesAndTaux']);
+
+
         Route::apiResource('examen_physiques', ExamenPhysiqueController::class);
         Route::apiResource('ops_tbl_enquetes', OpsTblEnqueteController::class);
 
@@ -481,27 +474,12 @@ Route::middleware(['activity'])->group(function () {
         Route::get('/dashboard/insurance_recoveries', [DashboardController::class, 'getInsuranceRecoveriesKpi']);
         Route::get('/dashboard/kpi/system-activity', [DashboardController::class, 'systemActivityKpi']);
 
-        Route::controller(TypeconsultationController::class)->prefix('type_consultants')->group(function () {
-            Route::get('/list', 'index');
-            Route::post('/create', 'store');
-            Route::get('/get_by_id/{id}', 'show');
-            Route::put('/edit/{id}', 'update');
-            Route::delete('/delete/{id}', 'destroy');
-            Route::get('/get_data', 'listIdName');
-        });
 
 
 
 
-        Route::controller(ConsultationController::class)->prefix('consultations')->group(function () {
-            route::get('/list', 'index');
-            Route::post('/create', 'store');
-            Route::get('/get_by_id/{id}', 'show');
-            Route::put('/edit/{id}', 'update');
-            Route::delete('/delete/{id}', 'destroy');
-            Route::put('update_status/{id}/status/{status}', 'updateStatus');
-            Route::get('/print_rapports', 'Tarifications_Consultations');
-        });
+
+
 
 
         Route::controller(OpsTblHospitalisationController::class)->prefix('hospitalisations')->group(function () {

@@ -4,7 +4,9 @@ namespace App\Http\Controllers;
 
 use App\Models\Consultation;
 use App\Models\Typeconsultation;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 /**
  * @permission_category Gestion des types consultations
@@ -12,21 +14,7 @@ use Illuminate\Http\Request;
  */
 class TypeconsultationController extends Controller
 {
-    /**
-     * Display a listing of the resource.
-     * @permission TypeconsultationController::listIdName
-     * @permission_desc Afficher l'id et le name du type de la consultation
-     */
-    public function listIdName()
-    {
-        $data = Typeconsultation::select('id', 'name')
-            ->where('is_deleted', false)
-            ->get();
 
-        return response()->json([
-            'type_consultations' => $data
-        ]);
-    }
     /**
      * Display a listing of the resource.
      * @permission TypeconsultationController::index
@@ -34,150 +22,125 @@ class TypeconsultationController extends Controller
      */
     public function index(Request $request)
     {
-        $perPage = $request->input('limit', 5);  // Nombre d'éléments par page
-        $page = $request->input('page', 1);      // Page courante
-        $search = $request->input('search');     // Mot-clé de recherche
+        $perPage = $request->input('limit', 25);
+        $page = $request->input('page', 1);
+        $search = $request->input('search');
 
-        $type_consultations = Typeconsultation::where('is_deleted', false)
+        $query = Typeconsultation::with(["creator", "updater"])
             ->when($search, function ($query) use ($search) {
                 $query->where(function ($q) use ($search) {
                     $q->where('name', 'like', "%$search%")
-                        ->orWhere('id', $search);  // Recherche par ID exact
+                        ->orWhere('description', 'like', "%$search%");
                 });
             })
+            ->orderBy('name', 'asc')
             ->paginate(perPage: $perPage, page: $page);
 
         return response()->json([
-            'data' => $type_consultations->items(),
-            'current_page' => $type_consultations->currentPage(),
-            'last_page' => $type_consultations->lastPage(),
-            'total' => $type_consultations->total(),
+            'data' => $query->items(),
+            'current_page' => $query->currentPage(),
+            'last_page' => $query->lastPage(),
+            'total' => $query->total(),
         ]);
-    }
-
-
-    /**
-     * Show the form for creating a new resource.
-     */
-    public function create()
-    {
-        //
     }
 
     /**
      * Display a listing of the resource.
      * @permission TypeconsultationController::store
-     * @permission_desc Créer des types consultations
+     * @permission_desc Créer un type de consultation
      */
-    public function store(Request $request)
+    public function store(Request $request): JsonResponse
     {
-        $auth = auth()->user();
         $data = $request->validate([
-            'name' => 'required|string|unique:typeconsultations,name',
-            'order' => 'required|numeric|min:0|unique:typeconsultations,order',
+            'name' => [
+                'required',
+                'string',
+                'max:255',
+                Rule::unique('typeconsultations', 'name')->whereNull('deleted_at'),
+            ],
+            'order' => [
+                'required',
+                'integer',
+                'min:0',
+                Rule::unique('typeconsultations', 'order')->whereNull('deleted_at'),
+            ],
+            'is_active' => ['sometimes', 'boolean'],
         ]);
-        $data['created_by'] = $auth->id;
-        $type_consultations = Typeconsultation::create($data);
+
+        $data['created_by'] = $request->user()?->id ?? auth()->id();
+        $data['is_active']  = $data['is_active'] ?? true;
+
+        $typeConsultation = Typeconsultation::create($data);
+
         return response()->json([
-            'data' => $type_consultations,
-            'message'=> 'Enregistrement effectué avec succès'
-        ]);
-        //
-    }
-
-    /**
-     * Display a listing of the resource.
-     * @permission TypeconsultationController::show
-     * @permission_desc Afficher les détails des types consultations
-     */
-    public function show(string $id)
-    {
-        $type_consultations = Typeconsultation::where('id', $id)->where('is_deleted', false)->first();
-        if(!$type_consultations){
-            return response()->json(['message' => 'Le type de consultation n\'existe pas',404]);
-        }else{
-            return response()->json($type_consultations);
-        }
-
-        //
-    }
-
-    /**
-     * Show the form for editing the specified resource.
-     */
-    public function edit(string $id)
-    {
-        //
+            'data'    => $typeConsultation,
+            'message' => 'Enregistrement effectué avec succès',
+        ], 201);
     }
 
     /**
      * Display a listing of the resource.
      * @permission TypeconsultationController::update
-     * @permission_desc Modifier des types consultations
+     * @permission_desc Modifier un type de consultation
      */
-    public function update(Request $request, string $id)
+    public function update(Request $request, int|string $id): JsonResponse
     {
-        $auth = auth()->user();
+        $typeConsultation = Typeconsultation::findOrFail($id);
 
-        $type_consultations = Typeconsultation::where('id', $id)->where('is_deleted', false)->first();
-
-        // Valider les données reçues
         $data = $request->validate([
-            'name' => 'required|string|unique:typeconsultations,name,' . $id,
-            'order' => 'required|numeric|min:0|unique:typeconsultations,order,' . $id,
+            'name' => [
+                'sometimes',
+                'required',
+                'string',
+                'max:255',
+                Rule::unique('typeconsultations', 'name')
+                    ->ignore($typeConsultation->id)
+                    ->whereNull('deleted_at'),
+            ],
+            'order' => [
+                'sometimes',
+                'required',
+                'integer',
+                'min:0',
+                Rule::unique('typeconsultations', 'order')
+                    ->ignore($typeConsultation->id)
+                    ->whereNull('deleted_at'),
+            ],
+            'is_active' => ['sometimes', 'boolean'],
         ]);
-        $data['updated_by'] = $auth->id;
 
-        // Mettre à jour les données
-        $type_consultations->update($data);
+        $data['updated_by'] = $request->user()?->id ?? auth()->id();
 
-        // Retourner la réponse avec les données mises à jour
+        $typeConsultation->update($data);
+
         return response()->json([
-            'data' => $type_consultations,
-            'message' => 'Mise à jour effectuée avec succès'
+            'data'    => $typeConsultation->fresh(),
+            'message' => 'Mise à jour effectuée avec succès',
         ]);
-        //
     }
 
     /**
      * Display a listing of the resource.
-     * @permission TypeconsultationController::destroy
-     * @permission_desc Supprimer des types consultations
+     * @permission TypeconsultationController::updateStatus
+     * @permission_desc Activer/Désactiver un type de consultation
      */
-    public function destroy(string $id)
+    public function updateStatus(Request $request, int|string $id): JsonResponse
     {
-        // Cherche le type de consultation non supprimé
-        $type = Typeconsultation::where('id', $id)
-            ->where('is_deleted', false)
-            ->first();
+        $typeConsultation = Typeconsultation::findOrFail($id);
 
-        if (!$type) {
-            return response()->json(['message' => 'Type de consultation introuvable ou déjà supprimé'], 404);
-        }
+        $data = $request->validate([
+            'is_active' => ['required', 'boolean'],
+        ]);
 
-        // Vérifie s'il est utilisé dans une consultation
-        $isUsed = Consultation::where('typeconsultation_id', $id)->exists();
+        $typeConsultation->update([
+            'is_active'  => $data['is_active'],
+            'updated_by' => $request->user()?->id ?? auth()->id(),
+        ]);
 
-        if ($isUsed) {
-            return response()->json([
-                'message' => 'Impossible de supprimer : ce type de consultation est utilisé.'
-            ], 400);
-        }
-
-        try {
-            // Soft delete
-            $type->is_deleted = true;
-            $type->save();
-
-            return response()->json([
-                'message' => 'Type de consultation supprimé avec succès'
-            ], 200);
-        } catch (\Exception $e) {
-            return response()->json([
-                'error' => 'Une erreur est survenue',
-                'message' => $e->getMessage()
-            ], 500);
-        }
+        return response()->json([
+            'data'    => $typeConsultation->fresh(),
+            'message' => 'Statut mis à jour avec succès',
+        ]);
     }
 
 }

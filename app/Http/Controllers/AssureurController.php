@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\AssureurType;
 use App\Exports\AssureurExport;
 use App\Exports\AssureurSearchExport;
 use App\Imports\ActesImport;
@@ -12,24 +13,18 @@ use App\Models\User;
 use App\Models\Centre;
 use App\Models\Quotation;
 use Illuminate\Support\Facades\Storage;
-use Maatwebsite\Excel\Facades\Excel; // Utilisation de la façade Excel
+use Illuminate\Validation\Rule;
+use Maatwebsite\Excel\Facades\Excel;
 use Illuminate\Support\Carbon;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * @permission_category Gestion des Assureurs
+ * @permission_category Gestion des assurances
  * @permission_module Gestion des prestations
  */
 class AssureurController extends Controller
 
 {
-    public function listIdName()
-    {
-        $data = Assureur::select('id', 'nom')->where('is_deleted', false)->get();
-        return response()->json([
-            'assureur' => $data
-        ]);
-    }
     public function import(Request $request)
     {
 
@@ -64,255 +59,265 @@ class AssureurController extends Controller
     /**
      * Display a listing of the resource.
      * @permission AssureurController::index
-     * @permission_desc Afficher  les données des assureurs avec la pagination
+     * @permission_desc Afficher la liste des assurances
      */
     public function index(Request $request)
     {
-        $perPage = $request->input('limit', 25);  // Par défaut, 10 éléments par page
-        $page = $request->input('page', 1);  // Page courante
-        $search = $request->input('search');
+        try {
+            $perPage = $request->integer('limit', 25);
+            $page    = $request->integer('page', 1);
+            $search  = trim((string) $request->input('search', ''));
 
-        $assureurs = Assureur::where('is_deleted', false)
-            ->with(['actes', 'hospitalisations', 'consultations', 'soins', 'createdBy'])
-            ->where('is_deleted', false)
-            ->when($search, function ($query) use ($search) {
-                $query->where(function ($q) use ($search) {
-                    $q->where('ref', 'like', "%$search%")
-                        ->orWhere('nom', 'like', "%$search%")
-                        ->orWhere('nom_abrege', 'like', "%$search%")
-                        ->orWhere('adresse', 'like', "%$search%")
-                        ->orWhere('tel', 'like', "%$search%")
-                        ->orWhere('tel1', 'like', "%$search%")
-                        ->orWhere('code_quotation', 'like', "%$search%")
-                        ->orWhere('Reg_com', 'like', "%$search%")
-                        ->orWhere('num_com', 'like', "%$search%")
-                        ->orWhere('bp', 'like', "%$search%")
-                        ->orWhere('fax', 'like', "%$search%")
-                        ->orWhere('code_type', 'like', "%$search%")
-                        ->orWhere('code_main', 'like', "%$search%")
-                        ->orWhere('email', 'like', "%$search%")
-                        ->orWhere('status', 'like', "%$search%")
-                        ->orWhere('ref_assur_principal', 'like', "%$search%");
-                });
-            })
-            ->latest()
-            ->paginate(perPage: $perPage, page: $page);
+            $assureurs = Assureur::with([
+                'actes',
+                'hospitalisations',
+                'consultations',
+                'soins',
+                'createdBy',
+            ])
+                ->when($request->has('is_active'), function ($query) use ($request) {
+                    $query->where('is_active', $request->boolean('is_active'));
+                })
+                ->when($search !== '', function ($query) use ($search) {
+                    $query->where(function ($q) use ($search) {
+                        $q->where('ref', 'like', "%{$search}%")
+                            ->orWhere('nom', 'like', "%{$search}%")
+                            ->orWhere('nom_abrege', 'like', "%{$search}%")
+                            ->orWhere('adresse', 'like', "%{$search}%")
+                            ->orWhere('tel', 'like', "%{$search}%")
+                            ->orWhere('tel1', 'like', "%{$search}%")
+                            ->orWhere('code_quotation', 'like', "%{$search}%")
+                            ->orWhere('Reg_com', 'like', "%{$search}%")
+                            ->orWhere('num_com', 'like', "%{$search}%")
+                            ->orWhere('bp', 'like', "%{$search}%")
+                            ->orWhere('fax', 'like', "%{$search}%")
+                            ->orWhere('code_type', 'like', "%{$search}%")
+                            ->orWhere('code_main', 'like', "%{$search}%")
+                            ->orWhere('email', 'like', "%{$search}%")
+                            ->orWhere('status', 'like', "%{$search}%")
+                            ->orWhere('ref_assur_principal', 'like', "%{$search}%");
+                    });
+                })
+                ->orderBy('nom', 'asc')
+                ->paginate($perPage, ['*'], 'page', $page);
 
-        return response()->json([
-            'data' => $assureurs->items(),
-            'current_page' => $assureurs->currentPage(),
-            'last_page' => $assureurs->lastPage(),
-            'total' => $assureurs->total(),
-        ]);
+            return response()->json([
+                'data'         => $assureurs->items(),
+                'current_page' => $assureurs->currentPage(),
+                'last_page'    => $assureurs->lastPage(),
+                'total'        => $assureurs->total(),
+            ], 200);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'message' => 'Erreur lors de la récupération des assureurs.',
+                'error'   => $e->getMessage(),
+            ], 500);
+        }
     }
     /**
      * Display a listing of the resource.
      * @permission AssureurController::show
-     * @permission_desc Afficher les détails d'un assureur
+     * @permission_desc Afficher les détails d'une assurance
      */
     public function show($id)
     {
-        $assureur = Assureur::with([
-            'quotation',
-            'assureurPrincipal'
-        ])
-            ->where('id', $id)
-            ->where('is_deleted', false)
-            ->first();
+        try {
+            $assureur = Assureur::with([
+                'quotation',
+                'assureurPrincipal',
+            ])
+                ->where('id', $id)
+                ->first();
 
-        if (!$assureur) {
-            return response()->json(['message' => 'Assureur introuvable'], 404);
+            if (!$assureur) {
+                return response()->json([
+                    'message' => 'Assureur introuvable.',
+                ], 404);
+            }
+
+            return response()->json([
+                'data' => $assureur,
+            ], 200);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'message' => "Erreur lors de la récupération de l'assureur.",
+                'error'   => $e->getMessage(),
+            ], 500);
         }
-
-        return response()->json($assureur);
     }
     /**
      * Display a listing of the resource.
      * @permission AssureurController::store
-     * @permission_desc Enregistrer des assureurs
+     * @permission_desc Créer une assurance
      */
     public function store(Request $request)
     {
-        $auth = auth()->user();
-
         try {
-            // Valider les données du formulaire
             $data = $request->validate([
-                'nom' => 'required|string',
-                'nom_abrege' => 'nullable|string',
-                'adresse' => 'required|string',
-                'tel' => 'required|string|unique:assureurs,tel',
-                'tel1' => 'nullable|string',
-                'code_quotation' => 'required|exists:quotations,id',
-                'Reg_com' => 'required|string|unique:assureurs,Reg_com',
-                'num_com' => 'required|string|unique:assureurs,num_com',
-                'bp' => 'nullable|string',
-                'fax' => 'required|string',
-                'code_type' => 'required|string|in:Principale,Auxiliaire',
-                'code_main' => 'nullable|string',
-                'email' => 'nullable|email|unique:assureurs,email',
-                'BM' => 'nullable|in:1,0',
-                'taux_retenu' => 'nullable|string',
-                'number_facture' => 'nullable|string|unique:assureurs,number_facture',
-                'is_checked' => 'nullable|boolean',
-                'tva' => 'nullable|string',
-                'is_tva' => 'nullable|boolean',
+                'nom' => ['required', 'string'],
+                'nom_abrege' => ['nullable', 'string'],
+                'adresse' => ['required', 'string'],
+                'tel' => ['required', 'string', 'unique:assureurs,tel'],
+                'tel1' => ['nullable', 'string'],
+                'code_quotation' => ['required', 'exists:quotations,id'],
+                'Reg_com' => ['required', 'string', 'unique:assureurs,Reg_com'],
+                'num_com' => ['required', 'string', 'unique:assureurs,num_com'],
+                'bp' => ['nullable', 'string'],
+                'fax' => ['nullable', 'string'],
+                'code_type' => ['required', 'string', Rule::enum(AssureurType::class)],
+                'code_main' => ['nullable', 'string', 'required_if:code_type,' . AssureurType::SECONDARY->value],
+                'ref_assur_principal' => ['nullable', 'prohibited_if:code_type,' . AssureurType::MAIN->value],
+                'email' => ['nullable', 'email', 'unique:assureurs,email'],
+                'BM' => ['nullable', 'in:1,0'],
+                'taux_retenu' => ['nullable', 'string'],
+                'number_facture' => ['nullable', 'string', 'unique:assureurs,number_facture'],
+                'is_checked' => ['nullable', 'boolean'],
+                'tva' => ['nullable', 'string'],
+                'is_tva' => ['nullable', 'boolean'],
             ]);
 
-            // Gestion du type Principale
-            if ($data['code_type'] === 'Principale' && isset($data['ref_assur_principal'])) {
-                return response()->json(['message' => 'Un assureur principal ne peut pas avoir de référence à un autre assureur.'], 400);
-            }
+            if ($data['code_type'] === AssureurType::SECONDARY->value) {
+                $assureurPrincipalId = Assureur::where('ref', $data['code_main'])
+                    ->where('code_type', AssureurType::MAIN->value)
+                    ->value('id');
 
-            // Gestion du type Auxiliaire
-            if ($data['code_type'] === 'Auxiliaire') {
-                if (empty($data['code_main'])) {
-                    return response()->json(['message' => 'Le code de l’assureur principal est requis pour un assureur auxiliaire.'], 400);
+                if (!$assureurPrincipalId) {
+                    return response()->json([
+                        'message' => 'Assureur principal introuvable pour le code fourni.',
+                    ], 400);
                 }
 
-                $assureurPrincipal = Assureur::where('ref', $data['code_main'])
-                    ->where('code_type', 'Principale')
-                    ->first();
-
-                if (!$assureurPrincipal) {
-                    return response()->json(['message' => 'Assureur principal introuvable pour le code fourni.'], 400);
-                }
-
-                $data['ref_assur_principal'] = $assureurPrincipal->id;
+                $data['ref_assur_principal'] = $assureurPrincipalId;
             }
 
-            // Générer un code unique
-            $data['ref'] = 'ASS' . now()->format('ymdHis') . mt_rand(10, 99);
-            $data['created_by'] = $auth->id;
+            $data['ref'] = 'ASS' . now()->format('ymdHis') . random_int(10, 99);
+            $data['is_active'] = $request->has('is_active') ? $request->boolean('is_active') : true;
+            $data['created_by'] = auth()->id();
 
-            // Créer l'assureur
             $assureur = Assureur::create($data);
 
             return response()->json([
                 'message' => 'Assureur créé avec succès.',
-                'assureur' => $assureur
+                'assureur' => $assureur,
             ], 201);
-
         } catch (\Illuminate\Validation\ValidationException $e) {
-            // Afficher les erreurs exactes
             return response()->json([
                 'message' => 'Données invalides, veuillez vérifier le formulaire.',
-                'errors' => $e->errors()
+                'errors' => $e->errors(),
             ], 422);
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             return response()->json([
                 'message' => 'Impossible de créer l’assureur pour le moment.',
-                'error' => $e->getMessage()
+                'error' => $e->getMessage(),
             ], 500);
         }
     }
-
-
 
     /**
      * Display a listing of the resource.
      * @permission AssureurController::update
-     * @permission_desc Modifier les informations des assureurs
+     * @permission_desc Modifier une assurance
      */
     public function update(Request $request, $id)
     {
-        $auth = auth()->user();
-        $assureur = Assureur::findOrFail($id);
-
         try {
-            // Valider les données de base
+            $assureur = Assureur::where('id', $id)->first();
+
+            if (!$assureur) {
+                return response()->json([
+                    'message' => 'Assureur introuvable.',
+                ], 404);
+            }
+
             $data = $request->validate([
-                'nom' => 'required|string',
-                'nom_abrege' => 'nullable|string',
-                'adresse' => 'required|string',
-                'tel' => 'nullable|string|unique:assureurs,tel,'.$assureur->id,
-                'tel1' => 'nullable|string|unique:assureurs,tel,'.$assureur->id,
-                'code_quotation' => 'required|exists:quotations,id',
-                'Reg_com' => 'required|string|unique:assureurs,Reg_com,' . $assureur->id,
-                'num_com' => 'required|string|unique:assureurs,num_com,' . $assureur->id,
-                'bp' => 'nullable|string',
-                'fax' => 'required|string',
-                'code_type' => 'required|string|in:Principale,Auxiliaire',
-                'code_main' => 'nullable|string',
-                'email' => 'nullable|email',
-                'BM' => 'nullable|in:1,0',
-                'taux_retenu' => 'nullable|string',
-                'number_facture' => 'nullable|string|unique:assureurs,number_facture,'.$assureur->id,
-                'is_checked' => 'nullable|boolean',
-                'tva' => 'nullable|string',
-                'is_tva' => 'nullable|boolean',
+                'nom' => ['required', 'string'],
+                'nom_abrege' => ['nullable', 'string'],
+                'adresse' => ['required', 'string'],
+                'tel' => ['required', 'string', Rule::unique('assureurs', 'tel')->ignore($assureur->id)],
+                'tel1' => ['nullable', 'string'],
+                'code_quotation' => ['required', 'exists:quotations,id'],
+                'Reg_com' => ['required', 'string', Rule::unique('assureurs', 'Reg_com')->ignore($assureur->id)],
+                'num_com' => ['required', 'string', Rule::unique('assureurs', 'num_com')->ignore($assureur->id)],
+                'bp' => ['nullable', 'string'],
+                'fax' => ['nullable', 'string'],
+                'code_type' => ['required', 'string', Rule::enum(AssureurType::class)],
+                'code_main' => ['nullable', 'string', 'required_if:code_type,' . AssureurType::SECONDARY->value],
+                'ref_assur_principal' => ['nullable', 'prohibited_if:code_type,' . AssureurType::MAIN->value],
+                'email' => ['nullable', 'email', Rule::unique('assureurs', 'email')->ignore($assureur->id)],
+                'BM' => ['nullable', 'in:1,0'],
+                'taux_retenu' => ['nullable', 'string'],
+                'number_facture' => ['nullable', 'string', Rule::unique('assureurs', 'number_facture')->ignore($assureur->id)],
+                'is_checked' => ['nullable', 'boolean'],
+                'tva' => ['nullable', 'string'],
+                'is_tva' => ['nullable', 'boolean'],
+                'is_active' => ['nullable', 'boolean'],
             ]);
 
-
-            // Gestion du type Principale
-            if ($data['code_type'] === 'Principale' && isset($data['ref_assur_principal'])) {
-                return response()->json(['message' => 'Un assureur principal ne peut pas avoir de référence à un autre assureur.'], 400);
+            if ($data['code_type'] === AssureurType::MAIN->value) {
+                $data['code_main'] = null;
+                $data['ref_assur_principal'] = null;
             }
 
-            // Gestion du type Auxiliaire
-            if ($data['code_type'] === 'Auxiliaire') {
-                if (empty($data['code_main'])) {
-                    return response()->json(['message' => 'Le code de l’assureur principal est requis pour un assureur auxiliaire.'], 400);
+            if ($data['code_type'] === AssureurType::SECONDARY->value) {
+                $assureurPrincipalId = Assureur::where('ref', $data['code_main'])
+                    ->where('code_type', AssureurType::MAIN->value)
+                    ->where('id', '!=', $assureur->id)
+                    ->value('id');
+
+                if (!$assureurPrincipalId) {
+                    return response()->json([
+                        'message' => 'Assureur principal introuvable pour le code fourni.',
+                    ], 400);
                 }
 
-                $assureurPrincipal = Assureur::where('ref', $data['code_main'])
-                    ->where('code_type', 'Principale')
-                    ->first();
-
-                if (!$assureurPrincipal) {
-                    return response()->json(['message' => 'Assureur principal introuvable pour le code fourni.'], 400);
-                }
-
-                $data['ref_assur_principal'] = $assureurPrincipal->id;
+                $data['ref_assur_principal'] = $assureurPrincipalId;
             }
 
-            $data['updated_by'] = $auth->id;
+            $data['is_active'] = $request->has('is_active')
+                ? $request->boolean('is_active')
+                : $assureur->is_active;
+            $data['updated_by'] = auth()->id();
 
-            // Mettre à jour l'assureur
             $assureur->update($data);
 
             return response()->json([
                 'message' => 'Assureur mis à jour avec succès.',
-                'assureur' => $assureur
+                'assureur' => $assureur->fresh(),
             ], 200);
-
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'message' => 'Données invalides, veuillez vérifier le formulaire.',
-                'errors' => $e->errors()
+                'errors' => $e->errors(),
             ], 422);
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             return response()->json([
                 'message' => 'Impossible de mettre à jour l’assureur pour le moment.',
-                'error' => $e->getMessage()
+                'error' => $e->getMessage(),
             ], 500);
         }
     }
 
-
-
-
     /**
      * Display a listing of the resource.
+     *
      * @permission AssureurController::getAssureursPrincipaux
-     * @permission_desc Afficher les references et le nom des assureurs principaux
+     * @permission_desc Afficher la liste des assurances principales
      */
     public function getAssureursPrincipaux(Request $request)
     {
         try {
-            $search = $request->query('search', '');
-            $status = $request->query('status', 'Actif'); // Actif | Inactif | All
+            $search = trim((string) $request->query('search', ''));
+            $isActiveParam = $request->query('is_active');
 
-            $query = Assureur::where('code_type', 'Principale')
-                ->where('is_deleted', false);
+            $query = Assureur::where('code_type', AssureurType::MAIN->value);
 
-            // Filtre par status
-            if (strtolower($status) !== 'all') {
-                $query->where('status', $status);
+            if ($isActiveParam !== null && strtolower((string) $isActiveParam) !== 'all') {
+                $query->where('is_active', $request->boolean('is_active'));
+            } else {
+                $query->where('is_active', true);
             }
 
-            // Filtre par recherche
-            if (!empty($search)) {
+            if ($search !== '') {
                 $query->where(function ($q) use ($search) {
                     $q->where('nom', 'LIKE', "%{$search}%")
                         ->orWhere('ref', 'LIKE', "%{$search}%");
@@ -320,82 +325,67 @@ class AssureurController extends Controller
             }
 
             $assureursPrincipaux = $query
-                ->orderBy('created_at', 'desc')
-                ->get(['nom', 'ref']);
+                ->orderBy('nom', 'asc')
+                ->get(['id', 'nom', 'ref', 'is_active']);
 
             return response()->json([
                 'message' => 'Assureurs principaux récupérés avec succès.',
-                'assureurs_principals' => $assureursPrincipaux
+                'assureurs_principals' => $assureursPrincipaux,
             ], 200);
-
-        } catch (\Exception $e) {
-
+        } catch (\Throwable $e) {
             return response()->json([
                 'error' => 'Une erreur est survenue lors de la récupération des assureurs principaux.',
-                'message' => $e->getMessage()
+                'message' => $e->getMessage(),
             ], 500);
         }
     }
 
-    /**
-     * Display a listing of the resource.
-     * @permission AssureurController::delete
-     * @permission_desc Supprimer un assureur
-     */
-    public function delete($id)
-    {
-        // Vérifier si l'assureur existe
-        $assureur = Assureur::where('id', $id)->where('is_deleted', false)->first();
-        if (!$assureur) {
-            return response()->json(['message' => 'Assureur introuvable ou déjà supprimé'], 404);
-        }
-
-        try {
-            // Marquer l'assureur comme supprimé (soft delete)
-            $assureur->update(['is_deleted' => true]);
-
-            return response()->json([
-                'message' => 'Assureur supprimé avec succès'
-            ], 200);
-        } catch (\Exception $e) {
-            return response()->json([
-                'error' => 'Une erreur est survenue',
-                'message' => $e->getMessage()
-            ], 500);
-        }
-    }
     /**
      * Display a listing of the resource.
      * @permission AssureurController::updateStatus
-     * @permission_desc Changer le statut d'un assureur
+     * @permission_desc Activer/Désactiver une assurance
      */
-    public function updateStatus(Request $request, $id, $status)
+    public function updateStatus(Request $request, $id)
     {
-        // Find the assureur by ID
-        $assureur = Assureur::find($id);
-        if (!$assureur) {
-            return response()->json(['message' => 'Assureur non trouvé'], 404);
+        try {
+            $assureur = Assureur::where('id', $id)->first();
+
+            if (!$assureur) {
+                return response()->json([
+                    'message' => 'Assurance introuvable.',
+                ], 404);
+            }
+
+            $validated = $request->validate([
+                'is_active' => ['nullable', 'boolean'],
+            ]);
+
+            $newStatus = array_key_exists('is_active', $validated)
+                ? $request->boolean('is_active')
+                : !$assureur->is_active;
+
+            $assureur->update([
+                'is_active'  => $newStatus,
+                'updated_by' => auth()->id(),
+            ]);
+
+            return response()->json([
+                'message' => $newStatus
+                    ? 'Assurance activée avec succès.'
+                    : 'Assurance désactivée avec succès.',
+                'data'    => $assureur->fresh(),
+            ], 200);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'message' => 'Erreur de validation.',
+                'errors'  => $e->errors(),
+            ], 422);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'message' => 'Erreur lors de la mise à jour du statut de l’assurance.',
+                'error'   => $e->getMessage(),
+            ], 500);
         }
-
-        // Check if the assureur is deleted
-        if ($assureur->is_deleted) {
-            return response()->json(['message' => 'Impossible de mettre à jour un assureur supprimé'], 400);
-        }
-
-        // Validate the status
-        if (!in_array($status, ['Actif', 'Inactif'])) {
-            return response()->json(['message' => 'Statut invalide'], 400);
-        }
-
-        // Update the status
-        $assureur->status = $status;  // Ensure the correct field name
-        $assureur->save();
-
-        // Return the updated assureur
-        return response()->json([
-            'message' => 'Statut mis à jour avec succès',
-            'assureur' => $assureur  // Corrected to $assureur
-        ], 200);
     }
     public function getQuotationCode($id)
     {
@@ -406,8 +396,8 @@ class AssureurController extends Controller
         }
 
         return response()->json([
-            'quotation_id' => $assureur->quotation?->id, // 👈 ajouter l'ID
-            'quotation_taux' => $assureur->quotation?->taux, // 👈 toujours garder le taux
+            'quotation_id' => $assureur->quotation?->id,
+            'quotation_taux' => $assureur->quotation?->taux,
         ]);
     }
     public function getHospitalisations($id)
@@ -416,7 +406,6 @@ class AssureurController extends Controller
         if (!$assureur) {
             return response()->json(['message' => 'Assureur non trouvé'], 404);
         }
-        // Retourner uniquement les données nécessaires
         $hospitalisations = $assureur->hospitalisations->map(function ($hospitalisation) {
             return [
                 'name' => $hospitalisation->name,

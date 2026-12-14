@@ -23,7 +23,8 @@ class SessionElement extends Model
         'regulation_method_id',
         'regulation_id',
         'is_deleted',
-        'prestation_id'
+        'prestation_id',
+        'status'
     ];
 
     public function centre()

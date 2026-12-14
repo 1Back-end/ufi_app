@@ -7,6 +7,7 @@ use App\Models\Soins;
 use App\Models\User;
 use Illuminate\Http\Request;
 use App\Models\Titre;
+use Illuminate\Validation\Rule;
 
 /**
  * @permission_category Gestion des titres de consultants
@@ -93,12 +94,23 @@ class TitreController extends Controller
      * @permission_desc Modifier le titre d'un consultant
      */
 
-    public function update(Request $request, Titre $titre)
+    public function update(Request $request, $id)
     {
         try {
+            $titre = Titre::where('id', $id)->first();
+
+            if (!$titre) {
+                return response()->json([
+                    'message' => __('Titre introuvable.'),
+                ], 404);
+            }
+
             $validated = $request->validate([
-                'nom_titre' => 'required|unique:consultant_titles,nom_titre,' . $titre->id,
-                'abbreviation_titre' => 'required'
+                'nom_titre' => [
+                    'required',
+                    Rule::unique('consultant_titles', 'nom_titre')->ignore($titre->id),
+                ],
+                'abbreviation_titre' => ['required'],
             ]);
 
             $auth = auth()->user();
@@ -111,18 +123,18 @@ class TitreController extends Controller
 
             return response()->json([
                 'message' => __('Titre mis à jour avec succès.'),
-                'data' => $titre
+                'data' => $titre->fresh(),
             ], 200);
 
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'message' => __('Erreur de validation.'),
-                'errors' => $e->errors()
+                'errors' => $e->errors(),
             ], 422);
         } catch (\Exception $e) {
             return response()->json([
                 'message' => __('Erreur lors de la mise à jour du titre.'),
-                'error' => $e->getMessage()
+                'error' => $e->getMessage(),
             ], 500);
         }
     }

@@ -1,4 +1,8 @@
-@php use Carbon\Carbon; @endphp
+@php
+    use App\Enums\SessionCaisseStatus;
+    use App\Enums\SessionElementStatus;
+    use Carbon\Carbon;
+@endphp
 <!doctype html>
 <html lang="fr">
 

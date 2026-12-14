@@ -245,6 +245,7 @@ class ExamenController extends Controller
         $prestation->update([
             'prelevate_at'  => $now,
             'prelevated_by' => $userId,
+            'updated_by' => auth()->id(),
         ]);
 
         $pivot = $prestation->examens()->find($examen->id)->pivot;
@@ -308,6 +309,7 @@ class ExamenController extends Controller
                 'prelevate_at'        => $now,
                 'prelevated_by'       => $userId,
                 'result_delivered_at' => $newDeliveryDate,
+                'updated_by' => auth()->id(),
             ]);
 
             foreach ($data['examens'] as $examenId) {

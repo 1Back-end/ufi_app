@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Assurable;
 use App\Models\Assureur;
+use App\Models\Centre;
 use App\Models\Consultation;
 use App\Models\Typeconsultation;
 use Illuminate\Support\Facades\DB;
@@ -23,42 +24,35 @@ class ConsultationController extends Controller
      */
     public function index(Request $request)
     {
-        $perPage = $request->input('limit', 10);  // Par défaut, 10 éléments par page
-        $page = $request->input('page', 1);  // Page courante
+        $perPage = $request->input('limit', 25);
+        $page = $request->input('page', 1);
+        $search = $request->input('search');
 
-        // Récupérer les assureurs avec pagination
-        $consultations = Consultation::where('is_deleted', false)
-            ->when($request->input('search'), function ($query) use ($request) {
-                $search = $request->input('search');
-                $query->where('name', 'like', "%{$search}%");
+        $query = Consultation::with(['typeconsultation', 'createdBy', 'updatedBy'])
+            ->when($search, function ($q) use ($search) {
+                $q->where(function ($sub) use ($search) {
+                    $sub->where('name', 'like', "%$search%")
+                        ->orWhereHas('typeconsultation', function ($rel) use ($search) {
+                            $rel->where('name', 'like', "%$search%");
+                        });
+                });
             })
-            ->with('typeconsultation:id,name')
-            ->latest()
+            ->orderBy('name', 'asc')
             ->paginate(perPage: $perPage, page: $page);
 
         return response()->json([
-            'data' => $consultations->items(),
-            'current_page' => $consultations->currentPage(),
-            'last_page' => $consultations->lastPage(),
-            'total' => $consultations->total(),
+            'data' => $query->items(),
+            'current_page' => $query->currentPage(),
+            'last_page' => $query->lastPage(),
+            'total' => $query->total(),
         ]);
-        //
     }
 
-
-
-    /**
-     * Show the form for creating a new resource.
-     */
-    public function create()
-    {
-        //
-    }
 
     /**
      * Display a listing of the resource.
      * @permission ConsultationController::store
-     * @permission_desc Créer une pagination
+     * @permission_desc Créer une consultation
      */
     public function store(Request $request)
     {
@@ -66,15 +60,10 @@ class ConsultationController extends Controller
 
         $data = $request->validate([
             'typeconsultation_id' => ['required', 'exists:typeconsultations,id'],
-
             'pu_default' => ['required', 'integer'],
-
             'pu' => ['required', 'integer'],
-
             'name' => ['required', 'string', 'unique:consultations,name'],
-
             'validation_date' => ['required', 'integer'],
-
             'is_used_for_commission' => ['nullable', 'boolean'],
         ]);
 
@@ -88,51 +77,11 @@ class ConsultationController extends Controller
         ]);
     }
 
-    /**
-     * Display a listing of the resource.
-     * @permission ConsultationController::show
-     * @permission_desc Afficher les informations d'une consultation
-     */
-    public function show(string $id)
-    {
-        try {
-            $consultation = Consultation::where('is_deleted', false)
-                ->with([
-                    'typeconsultation:id,name',
-                    'createdBy:id,login',
-                    'updatedBy:id,login'
-                ])
-                ->findOrFail($id);
-
-            return response()->json([
-                'data' => $consultation,
-                'message' => 'Détails de la consultation récupérés avec succès.'
-            ], 200);
-
-        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
-            return response()->json([
-                'error' => 'Consultation non trouvée.'
-            ], 404);
-        } catch (\Exception $e) {
-            return response()->json([
-                'error' => 'Une erreur est survenue.',
-                'message' => $e->getMessage()
-            ], 500);
-        }
-    }
-
-    /**
-     * Show the form for editing the specified resource.
-     */
-    public function edit(string $id)
-    {
-        //
-    }
 
     /**
      * Display a listing of the resource.
      * @permission ConsultationController::update
-     * @permission_desc Mettre à jour une consultation
+     * @permission_desc Modifier une consultation
      */
     public function update(Request $request, string $id)
     {
@@ -140,19 +89,10 @@ class ConsultationController extends Controller
 
         $data = $request->validate([
             'typeconsultation_id' => ['required', 'exists:typeconsultations,id'],
-
             'pu' => ['required', 'integer'],
-
             'pu_default' => ['required', 'integer'],
-
-            'name' => [
-                'required',
-                'string',
-                Rule::unique('consultations', 'name')->ignore($id),
-            ],
-
+            'name' => ['required', 'string', Rule::unique('consultations', 'name')->ignore($id),],
             'validation_date' => ['required', 'integer'],
-
             'is_used_for_commission' => ['nullable', 'boolean'],
         ]);
 
@@ -172,97 +112,78 @@ class ConsultationController extends Controller
     /**
      * Display a listing of the resource.
      * @permission ConsultationController::updateStatus
-     * @permission_desc Changer le statut d'une consultation
+     * @permission_desc Activer/Désactiver une consultation
      */
-    public function updateStatus(Request $request, $id, $status)
+    public function updateStatus(Request $request, $id)
     {
-        // Find the assureur by ID
-        $consultations = Consultation::find($id);
-        if (!$consultations) {
-            return response()->json(['message' => 'Consultation non trouvé'], 404);
-        }
+        $consultation = Consultation::findOrFail($id);
 
-        // Check if the assureur is deleted
-        if ($consultations->is_deleted) {
-            return response()->json([ ], 400);
-        }
+        $consultation->is_active = !$consultation->is_active;
+        $consultation->save();
 
-        // Validate the status
-        if (!in_array($status, ['Actif', 'Inactif'])) {
-            return response()->json(['message' => 'Statut invalide'], 400);
-        }
-
-        // Update the status
-        $consultations->status = $status;  // Ensure the correct field name
-        $consultations->save();
-
-        // Return the updated assureur
         return response()->json([
-            'message' => 'Statut mis à jour avec succès',
-            'consultations' => $consultations  // Corrected to $assureur
+            'data'    => $consultation->fresh(['createdBy', 'updatedBy']),
+            'message' => $consultation->is_active
+                ? 'Statut activé avec succès'
+                : 'Statut désactivé avec succès',
         ], 200);
     }
 
 
     /**
      * Display a listing of the resource.
-     * @permission ConsultationController::destroy
-     * @permission_desc Supprimer une consultation
-     */
-    public function destroy(string $id)
-    {
-        try {
-            $consultation = Consultation::where('is_deleted', false)->findOrFail($id);
-
-            // Marquer comme supprimé (soft delete)
-            $consultation->is_deleted = true;
-            $consultation->save();
-
-            return response()->json([
-                'message' => 'Consultation supprimée avec succès.'
-            ]);
-        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
-            return response()->json([
-                'error' => 'Consultation non trouvée.'
-            ], 404);
-        } catch (\Exception $e) {
-            return response()->json([
-                'error' => 'Une erreur est survenue lors de la suppression.',
-                'message' => $e->getMessage()
-            ], 500);
-        }
-    }
-
-
-
-    /**
-     * Display a listing of the resource.
-     * @permission ConsultationController::Tarifications_Consultations
+     * @permission ConsultationController::Tarifications
      * @permission_desc Imprimer la tarification des consultations
      */
-    public function Tarifications_Consultations()
+    public function Tarifications(Request $request)
     {
+        $centreId = $request->header('centre');
+
+        if (!$centreId) {
+            return response()->json([
+                'message' => 'Centre non fourni'
+            ], 400);
+        }
+
+        $centre = Centre::find($centreId);
+
+        if (!$centre) {
+            return response()->json([
+                'message' => 'Centre introuvable'
+            ], 404);
+        }
+
+        if (!$centre->is_acte_recommendation_center) {
+            return response()->json([
+                'message' => "Impossible d'imprimer, veuillez vous connecter au centre médical"
+            ], 403);
+        }
         DB::beginTransaction();
 
         try {
-            // Charger les types de consultation avec leurs consultations actives
-            $types = TypeConsultation::with(['consultations' => function ($query) {
-                $query->where('is_deleted', false)->orderBy('name');
-            }])
-                ->orderBy('order','asc')
-                ->get();
+            $media = $centre->medias()->where('name', 'logo')->first();
 
-            // Filtrer uniquement les types ayant au moins une consultation
-            $types = $types->filter(fn($type) => $type->consultations->count() > 0);
+            $types = Typeconsultation::with([
+                'consultations' => function ($query) {
+                    $query->where('is_active', true)
+                        ->orderBy('name', 'asc');
+                },
+            ])
+                ->where('is_active', true)
+                ->orderBy('order', 'asc')
+                ->get()
+                ->filter(fn ($type) => $type->consultations->count() > 0)
+                ->values();
 
-            // Préparer les données
             $data = [
-                'title' => 'Tarifaire des consultations',
-                'types' => $types,
+                'title'  => 'Tarifaire des consultations',
+                'types'  => $types,
+                'logo'   => $media ? 'storage/' . $media->path . '/' . $media->filename : '',
+                'centre' => $centre,
             ];
 
-            // Chemin du PDF
-            $fileName   = 'tarifaire-consultations-' . now()->format('YmdHis') . '.pdf';
+
+            $fileName = strtoupper('tarifaire-consultations-' . now()->format('YmdHis')) . '.pdf';
             $folderPath = "storage/tarifaire-consultations";
             $filePath   = $folderPath . '/' . $fileName;
 
@@ -270,13 +191,12 @@ class ConsultationController extends Controller
                 mkdir($folderPath, 0755, true);
             }
 
-            // Générer le PDF
             save_browser_shot_pdf(
                 view: 'pdfs.tarif-consultations.tarif-consultations',
                 data: $data,
                 folderPath: $folderPath,
                 path: $filePath,
-                margins: [10, 10, 10, 10],
+                margins: [5, 5, 5, 5],
                 format: 'A4',
             );
 
@@ -287,7 +207,6 @@ class ConsultationController extends Controller
 
             DB::commit();
 
-            // Encodage Base64
             $pdfContent = file_get_contents($filePath);
             $base64 = base64_encode($pdfContent);
 

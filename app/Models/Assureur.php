@@ -8,11 +8,12 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Database\Eloquent\Relations\MorphToMany;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Assureur extends Model
 
 {
-    use HasFactory;
+    use HasFactory,SoftDeletes;
 
     protected $fillable = [
         'code',
@@ -42,7 +43,8 @@ class Assureur extends Model
         'number_facture',
         'is_checked',
         'tva',
-        'is_tva'
+        'is_tva',
+        'is_active',
     ];
 
 
