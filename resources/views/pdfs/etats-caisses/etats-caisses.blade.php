@@ -1,4 +1,8 @@
-@php use Carbon\Carbon; @endphp
+@php
+    use App\Enums\SessionCaisseStatus;
+    use App\Enums\SessionElementStatus;
+    use Carbon\Carbon;
+@endphp
     <!DOCTYPE html>
 <html lang="fr">
 <head>
@@ -106,14 +110,33 @@
 
     @php
         $caisseHeader = $caisse ?? ($result->first()->caisse ?? null);
+        $caisseFilterId = $caisseHeader->id ?? null;
         $startCarbon = isset($start) ? Carbon::parse($start)->startOfDay() : Carbon::today()->startOfDay();
         $endCarbon   = isset($end) ? Carbon::parse($end)->endOfDay() : Carbon::today()->endOfDay();
 
         $total_encaisse_global = 0;
+        $total_acomptes_global = 0;
         $reste_a_payer_global  = 0;
         $repartition_modes     = [];
         $factures_seen         = [];
         $groupedByFacture      = $result->groupBy('facture_id');
+
+        $resolveElementStatus = function ($item): SessionElementStatus {
+            if ($item->status instanceof SessionElementStatus) {
+                return $item->status;
+            }
+            if (!empty($item->status)) {
+                $parsed = SessionElementStatus::tryFrom((string) $item->status);
+                if ($parsed) {
+                    return $parsed;
+                }
+            }
+            $prestationCreatedAt = optional(optional($item->facture)->prestation)->created_at;
+            if ($prestationCreatedAt && !Carbon::parse($prestationCreatedAt)->isToday()) {
+                return SessionElementStatus::SOLDE_FACTURE_ANTERIEURE;
+            }
+            return SessionElementStatus::NORMAL;
+        };
 
         foreach ($groupedByFacture as $facture_id => $items) {
             $facture = optional($items->first())->facture;
@@ -121,19 +144,18 @@
 
             $montant_facture = (float) ($facture->amount_client ?? 0);
 
-            $session_elements_all = $facture->sessionElements()
-                ->orderBy('created_at')
-                ->get();
+            // Tous les encaissements de la facture (toutes caisses/dates) pour le reste global de la facture
+            $montant_encaisse_total_facture = (float) $facture->sessionElements()->sum('montant');
+            $reste_facture = max($montant_facture - $montant_encaisse_total_facture, 0);
 
+            // Uniquement les encaissements de CETTE caisse sur la période
             $session_elements_filtered = $facture->sessionElements()
+                ->when($caisseFilterId, fn($q) => $q->where('caisse_id', $caisseFilterId))
                 ->whereBetween('created_at', [$startCarbon, $endCarbon])
                 ->orderBy('created_at')
                 ->get();
 
             $montant_encaisse_facture = (float) $session_elements_filtered->sum('montant');
-            $montant_encaisse_total_facture = (float) $session_elements_all->sum('montant');
-            $reste_facture = max($montant_facture - $montant_encaisse_total_facture, 0);
-
             $total_encaisse_global += $montant_encaisse_facture;
 
             if ($session_elements_filtered->isNotEmpty() && !isset($factures_seen[$facture->id])) {
@@ -144,6 +166,11 @@
             foreach ($session_elements_filtered as $item) {
                 $modeName = optional($item->regulation_method)->name ?? 'Non spécifié';
                 $repartition_modes[$modeName] = ($repartition_modes[$modeName] ?? 0) + (float) $item->montant;
+
+                $statusEnum = $resolveElementStatus($item);
+                if ($statusEnum->isAccountOrPrior()) {
+                    $total_acomptes_global += (float) $item->montant;
+                }
             }
         }
     @endphp
@@ -168,7 +195,14 @@
 
         <span class="text-muted" style="margin: 0 10px;">|</span>
 
-        @if($session && $session->etat === 'FERMEE')
+        ACOMPTES / ANTÉRIEURS :
+        <span style="color: #fd7e14;">
+            {{ \App\Helpers\FormatPrice::format($session->amount_account ?? $total_acomptes_global) }}
+        </span>
+
+        <span class="text-muted" style="margin: 0 10px;">|</span>
+
+        @if($session && $session->etat === SessionCaisseStatus::FERMEE->value)
             FERMETURE :
             <span style="color: #dc3545;">
                 {{ \App\Helpers\FormatPrice::format($session->fonds_fermeture) }}
@@ -199,6 +233,7 @@
                 <th>Création DT</th>
                 <th>Nom patient</th>
                 <th>Montant Total</th>
+                <th>Nature</th>
                 <th>Montant payé</th>
                 <th>Reste à payé</th>
             </tr>
@@ -212,12 +247,22 @@
 
                     $montant_facture = (float) ($facture->amount_client ?? 0);
 
-                    $session_elements_all = $facture->sessionElements()
+                    $session_elements_periode = $facture->sessionElements()
+                        ->when($caisseFilterId, fn($q) => $q->where('caisse_id', $caisseFilterId))
+                        ->whereBetween('created_at', [$startCarbon, $endCarbon])
                         ->orderBy('created_at')
                         ->get();
 
-                    $montant_encaisse_total_facture = (float) $session_elements_all->sum('montant');
+                    if ($session_elements_periode->isEmpty()) continue;
+
+                    $montant_encaisse_total_facture = (float) $facture->sessionElements()->sum('montant');
                     $reste_facture = max($montant_facture - $montant_encaisse_total_facture, 0);
+
+                    $statuses = $session_elements_periode->map(fn($item) => $resolveElementStatus($item));
+                    $primaryStatus = $statuses->first(fn($s) => $s->isAccountOrPrior())
+                        ?? $statuses->first()
+                        ?? SessionElementStatus::NORMAL;
+                    $isAccount = $primaryStatus->isAccountOrPrior();
                 @endphp
 
                 <tr>
@@ -225,8 +270,15 @@
                     <td>{{ optional($facture->created_at)->format('d/m/Y') ?? '' }}</td>
                     <td>{{ optional($facture->prestation->client)->nomcomplet_client ?? '' }}</td>
                     <td>{{ \App\Helpers\FormatPrice::format($montant_facture) }}</td>
+
+                    <td>
+                        <span class="fw-bold small {{ $isAccount ? 'text-warning' : 'text-primary' }}">
+                            {{ $primaryStatus->label() }}
+                        </span>
+                    </td>
+
                     <td class="fw-bold text-success">
-                        @foreach($session_elements_all as $item)
+                        @foreach($session_elements_periode as $item)
                             @php
                                 $paiement = (float) $item->montant;
                                 $modeName = optional($item->regulation_method)->name ?? '';
@@ -252,7 +304,7 @@
 
             @empty
                 <tr>
-                    <td colspan="6" class="text-center py-4">Aucune donnée trouvée</td>
+                    <td colspan="7" class="text-center py-4">Aucune donnée trouvée</td>
                 </tr>
             @endforelse
             </tbody>
@@ -260,6 +312,7 @@
             <tfoot>
             <tr class="table-secondary fw-bold">
                 <td colspan="3" class="text-end">Total factures : {{ count($factures_seen) }}</td>
+                <td class="text-warning">Acomptes : {{ \App\Helpers\FormatPrice::format($total_acomptes_global) }}</td>
                 <td class="text-success" colspan="2">Encaissé : {{ \App\Helpers\FormatPrice::format($total_encaisse_global) }}</td>
                 <td class="text-danger">Reste : {{ \App\Helpers\FormatPrice::format($reste_a_payer_global) }}</td>
             </tr>

@@ -35,23 +35,23 @@ class ExtractPermissions extends Command
         ],
         'view_access_for_caisses' => [
             'description' => 'Afficher le menu principal de gestion des caisses',
-            'category' => 'Permissions supplémentaires',
-            'modules' => ['Gestion des caisses','Autres Modules','Gestion du laboratoire'],
+            'category' => 'Gestion des caisses',
+            'modules' => ['Gestion des caisses'],
         ],
         'view_settings_for_caisses' => [
             'description' => 'Afficher le menu de configuration des caisses',
-            'category' => 'Permissions supplémentaires',
-            'modules' => ['Gestion des caisses','Autres Modules','Gestion du laboratoire'],
+            'category' => 'Gestion des caisses',
+            'modules' => ['Gestion des caisses'],
         ],
         'AUTO_CLOSE_CASH_SESSIONS' => [
             'description' => 'Autoriser la fermeture automatique des sessions de caisses',
-            'category' => 'Permissions supplémentaires',
-            'modules' => ['Gestion des caisses','Autres Modules','Gestion du laboratoire'],
+            'category' => 'Gestion des caisses',
+            'modules' => ['Gestion des caisses'],
         ],
         'MANAGE_CASH_CUMULS' => [
             'description' => 'Activer ou désactiver le calcul automatique des totaux journaliers des sessions de caisses',
-            'category' => 'Permissions supplémentaires',
-            'modules' => ['Gestion des caisses','Autres Modules','Gestion du laboratoire'],
+            'category' => 'Gestion des caisses',
+            'modules' => ['Gestion des caisses'],
         ],
 
         'view_access_amount_for_open_caisses' => [
@@ -86,7 +86,7 @@ class ExtractPermissions extends Command
         ],
         'view_access_for_first_settings_of_laboratoire' => [
             'description' => 'Afficher le menu principal de saisie des résultats du laboratoire',
-            'category' => 'Permissions supplémentaires',
+            'category' => 'Gestion du laboratoire',
             'modules' => ['Gestion du laboratoire','Autres Modules'],
         ],
         'view_access_for_assurance' => [
@@ -216,8 +216,8 @@ class ExtractPermissions extends Command
         ],
         'VIEW_DATA_FOR_CONSULTANTS' => [
             'description' => 'Accéder au menu principal des consultants',
-            'category'    => "Permissions supplémentaires",
-            'modules'     => ['Gestion des prestations','Autres Modules','Gestion du laboratoire'],
+            'category'    => "Gestion des consultants",
+            'modules'     => ['Gestion des prestations','Gestion du laboratoire'],
         ],
         'VIEW_DATA_FOR_CLIENTS' => [
             'description' => 'Accéder au menu principal des clients',

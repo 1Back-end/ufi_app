@@ -29,7 +29,8 @@ class SessionCaisse extends Model
         'etat',
         'pause_ts',
         'current_sold',
-        'sold_without_small_change'
+        'sold_without_small_change',
+        'amount_account'
     ];
 
     protected $casts = [

@@ -6,11 +6,12 @@ use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\MorphToMany;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Facades\Log;
 
 class Consultation extends Model
 {
-    use HasFactory;
+    use HasFactory,SoftDeletes;
 
     protected $fillable = [
         'typeconsultation_id',
@@ -22,7 +23,8 @@ class Consultation extends Model
         'created_by',
         'updated_by',
         'is_deleted',
-        'is_used_for_commission'
+        'is_used_for_commission',
+        'is_active',
     ];
 
     protected function puDefault(): Attribute

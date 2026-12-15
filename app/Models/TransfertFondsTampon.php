@@ -33,7 +33,8 @@ class TransfertFondsTampon extends Model
         'reason_of_transfer',
         'transfer_date',
         'transferred_by',
-        'is_retransferred'
+        'is_retransferred',
+        'amount_account'
 
     ];
 

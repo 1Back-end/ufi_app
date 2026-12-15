@@ -5,9 +5,10 @@ namespace App\Http\Controllers;
 use App\Models\Assureur;
 use Illuminate\Http\Request;
 use App\Models\Quotation;
+use Illuminate\Validation\Rule;
 
 /**
- * @permission_category Gestion des cotations
+ * @permission_category Gestion des quotations
  * @permission_module Paramètres Applicatifs
  */
 class QuotationController extends Controller
@@ -16,139 +17,216 @@ class QuotationController extends Controller
     /**
      * Display a listing of the resource.
      * @permission QuotationController::index
-     * @permission_desc Afficher les quotations
+     * @permission_desc Afficher la liste des taux de quotation
      */
-    public function index(Request $request){
-        $perPage = $request->input('limit', 10);
-        $search = $request->input('search');
+    public function index(Request $request)
+    {
+        try {
+            $perPage = $request->integer('limit', 25);
+            $page    = $request->integer('page', 1);
+            $search  = trim((string) $request->input('search', ''));
 
-        $query = Quotation::where('is_deleted', false);
+            $query = Quotation::with([
+                'creator:id,email,nom_utilisateur',
+                'updater:id,email,nom_utilisateur',
+            ])
+                ->when($request->has('is_active'), function ($q) use ($request) {
+                    $q->where('is_active', $request->boolean('is_active'));
+                })
+                ->when($search !== '', function ($q) use ($search) {
+                    $q->where(function ($subQ) use ($search) {
+                        $subQ->where('code', 'like', "%{$search}%")
+                            ->orWhere('description', 'like', "%{$search}%")
+                            ->orWhere('taux', 'like', "%{$search}%")
+                            ->orWhere('id', $search);
+                    });
+                });
 
-        if ($search) {
-            $query->where(function ($query) use ($search) {
-                $query->where('code', 'like', "%$search%")
-                    ->orWhere('taux', 'like', '%' . $search . '%');
-            });
-        }
+            $quotations = $query->latest()->paginate($perPage, ['*'], 'page', $page);
 
-        $quotations = $query->paginate($perPage);
-
-        return response()->json([
-            'data' => $quotations->items(),
-            'current_page' => $quotations->currentPage(),
-            'last_page' => $quotations->lastPage(),
-            'total' => $quotations->total(),
-        ]);
-        //
-    }
-
-    /**
-     * Display a listing of the resource.
-     * @permission QuotationController::show
-     * @permission_desc Afficher les quotations
-     */
-    public function show($id){
-        $quotations = Quotation::where('id',$id)->where('is_deleted', false)->first();
-        if($quotations){
-            return response()->json($quotations, 200);
-        }else{
-            return response()->json(['message' => 'Quotation introuvable'], 404);
+            return response()->json([
+                'data'         => $quotations->items(),
+                'current_page' => $quotations->currentPage(),
+                'last_page'    => $quotations->lastPage(),
+                'total'        => $quotations->total(),
+            ], 200);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'message' => 'Erreur lors de la récupération des quotations.',
+                'error'   => $e->getMessage(),
+            ], 500);
         }
     }
 
     /**
      * Display a listing of the resource.
      * @permission QuotationController::store
-     * @permission_desc Créer les quotations
+     * @permission_desc Créer une quotation
      */
     public function store(Request $request)
     {
-        // Validate the incoming request
-        $validated = $request->validate([
-            'code'=>'required|unique:quotations',
-            'taux' => 'required',
-            'description' => 'nullable',
-        ]);
-        $quotation = Quotation::create($validated);
-        // Return the success response with the created quotation data
-        return response()->json([
-            'message' => 'Quotation créé avec succès',
-            'data' => $quotation
-        ]);
-    }
-    /**
-     * Display a listing of the resource.
-     * @permission QuotationController::getAllCodes
-     * @permission_desc Afficher l'id et le code des quotations
-     */
-    public function getAllCodes()
-    {
-        $quotations = Quotation::where('is_deleted', false)
-            ->select('id', 'taux')
-            ->get();
+        try {
+            $validated = $request->validate([
+                'code'        => ['required', 'string', 'unique:quotations,code'],
+                'taux'        => ['required', 'numeric', 'min:0'],
+                'description' => ['nullable', 'string'],
+            ]);
 
-        return response()->json([
-            'quotations' => $quotations
-        ]);
-    }
-    /**
-     * Display a listing of the resource.
-     * @permission QuotationController::getAllCodesAndTaux
-     * @permission_desc Afficher l'id et le code et le prix des quotations
-     */
-    public function getAllCodesAndTaux()
-    {
-        $quotations = Quotation::where('is_deleted', false)
-            ->select('id', 'code')
-            ->get();
+            $auth = auth()->user();
 
-        return response()->json([
-            'quotations' => $quotations
-        ]);
-    }
+            $quotation = Quotation::create([
+                'code'        => $validated['code'],
+                'taux'        => $validated['taux'],
+                'description' => $validated['description'] ?? null,
+                'is_active'   => true,
+                'created_by'  => $auth?->id,
+            ]);
 
+            return response()->json([
+                'message' => 'Quotation créée avec succès.',
+                'data'    => $quotation,
+            ], 201);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'message' => 'Erreur de validation.',
+                'errors'  => $e->errors(),
+            ], 422);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'message' => 'Erreur lors de la création de la quotation.',
+                'error'   => $e->getMessage(),
+            ], 500);
+        }
+    }
 
     /**
      * Display a listing of the resource.
      * @permission QuotationController::update
-     * @permission_desc Mettre à jour des quotations
+     * @permission_desc Modifier une quotation
      */
-    public function update(Request $request, $id){
-        $validated  = $request->validate([
-            'code'=>'required|unique:quotations,code,'.$id,
-            'taux' => 'required',
-            'description' => 'nullable',
-        ]);
-        $quotation = Quotation::where('id',$id)->where('is_deleted', false)->first();
-        if(!$quotation){
-            return response()->json(['message' => 'Quotation not found'], 404);
-        }
-        $quotation->update($validated);
-        return response()->json(['message' => 'Quotation mis à jour avec succès', 'data' => $quotation]);
+    public function update(Request $request, $id)
+    {
+        try {
+            $quotation = Quotation::where('id', $id)->first();
 
+            if (!$quotation) {
+                return response()->json([
+                    'message' => 'Quotation introuvable.',
+                ], 404);
+            }
+
+            $validated = $request->validate([
+                'code'        => [
+                    'required',
+                    'string',
+                    Rule::unique('quotations', 'code')->ignore($quotation->id),
+                ],
+                'taux'        => ['required', 'numeric', 'min:0'],
+                'description' => ['nullable', 'string'],
+                'is_active'   => ['nullable', 'boolean'],
+            ]);
+
+            $auth = auth()->user();
+
+            $quotation->update([
+                'code'        => $validated['code'],
+                'taux'        => $validated['taux'],
+                'description' => $validated['description'] ?? $quotation->description,
+                'is_active'   => $request->has('is_active')
+                    ? $request->boolean('is_active')
+                    : $quotation->is_active,
+                'updated_by'  => $auth?->id,
+            ]);
+
+            return response()->json([
+                'message' => 'Quotation mise à jour avec succès.',
+                'data'    => $quotation->fresh(),
+            ], 200);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'message' => 'Erreur de validation.',
+                'errors'  => $e->errors(),
+            ], 422);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'message' => 'Erreur lors de la mise à jour de la quotation.',
+                'error'   => $e->getMessage(),
+            ], 500);
+        }
     }
+
     /**
      * Display a listing of the resource.
-     * @permission QuotationController::destroy
-     * @permission_desc Supprimer des quotations
+     * @permission QuotationController::update_status
+     * @permission_desc Activer/Désactiver une quotation
      */
-    public function destroy($id)
+    public function update_status(Request $request, $id)
     {
-        $quotation = Quotation::where('id',$id)->where('is_deleted', false)->first();
-        if(!$quotation){
-            return response()->json(['message' => 'Quotation introuvable'], 404);
-        }
-        $assureur = Assureur::where('code_quotation', $quotation->id)->count();
-        if($assureur > 0){
-            return response()->json(['message' => 'La Quotation ne peut pas être car il est associé à des assureurs '], 404);
-        }
-        $quotation->is_deleted = true;
-        $quotation->save();
+        try {
+            $quotation = Quotation::where('id', $id)->first();
 
-        return response()->json(['message' => 'Quotation supprimé avec succès']);
+            if (!$quotation) {
+                return response()->json([
+                    'message' => 'Quotation introuvable.',
+                ], 404);
+            }
+
+            $validated = $request->validate([
+                'is_active' => ['nullable', 'boolean'],
+            ]);
+
+            $newStatus = array_key_exists('is_active', $validated)
+                ? $request->boolean('is_active')
+                : !$quotation->is_active;
+
+            $auth = auth()->user();
+
+            $quotation->update([
+                'is_active'  => $newStatus,
+                'updated_by' => $auth?->id,
+            ]);
+
+            return response()->json([
+                'message' => $newStatus
+                    ? 'Quotation activée avec succès.'
+                    : 'Quotation désactivée avec succès.',
+                'data'    => $quotation->fresh(),
+            ], 200);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'message' => 'Erreur de validation.',
+                'errors'  => $e->errors(),
+            ], 422);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'message' => 'Erreur lors de la mise à jour du statut de la quotation.',
+                'error'   => $e->getMessage(),
+            ], 500);
+        }
     }
 
+    /**
+     * Display a listing of the resource.
+     *
+     * @permission QuotationController::getAllCodesAndTaux
+     * @permission_desc Afficher le détails d'une quotation
+     */
+    public function getAllCodesAndTaux()
+    {
+        try {
+            $quotations = Quotation::where('is_active', true)
+                ->select('id', 'code', 'taux')
+                ->orderBy('code', 'asc')
+                ->get();
 
-
-    //
+            return response()->json([
+                'quotations' => $quotations,
+            ], 200);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'message' => 'Erreur lors de la récupération des quotations.',
+                'error'   => $e->getMessage(),
+            ], 500);
+        }
+    }
 }

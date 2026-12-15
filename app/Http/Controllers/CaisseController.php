@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\SessionCaisseStatus;
 use App\Models\Caisse;
 use App\Models\Centre;
 use App\Models\MouvementCaisse;
@@ -1094,13 +1095,13 @@ class CaisseController extends Controller
         $validated = $request->validate([
             'caisse_reception_id' => ['required', 'integer'],
             'montant' => ['required', 'integer', 'min:1'],
-            'include_small_change' => ['nullable', 'boolean'],
+            'include_account' => ['nullable', 'boolean'],
         ]);
 
         $session = SessionCaisse::where('user_id', $auth->id)
             ->where('centre_id', $centreId)
             ->whereNull('fermeture_ts')
-            ->where('etat', 'OUVERTE')
+            ->where('etat', SessionCaisseStatus::OUVERTE->value)
             ->first();
 
         if (!$session) {
@@ -1121,34 +1122,35 @@ class CaisseController extends Controller
         }
 
         $caisseDepart = Caisse::findOrFail($session->caisse_id);
-        $useSmallChange = $request->boolean('include_small_change');
+        $useAccount = $request->boolean('include_account');
 
         $cash = (int) ($session->current_sold ?? 0);
-        $smallChange = (int) ($caisseDepart->small_change ?? 0);
+        $account = (int) ($session->amount_account ?? 0);
 
-        if (!$useSmallChange) {
-            if ((int)$validated['montant'] !== $cash) {
+        if (!$useAccount) {
+            if ((int) $validated['montant'] !== $cash) {
                 return response()->json([
                     'message' => "Vous devez transférer exactement {$cash} FCFA."
                 ], 400);
             }
 
             $montantTotalTransfert = $cash;
-            $smallChangeToSend = 0;
+            $accountToSend = 0;
         } else {
-            $expected = $cash + $smallChange;
+            $expected = $cash + $account;
 
-            if ((int)$validated['montant'] !== $expected) {
+            if ((int) $validated['montant'] !== $expected) {
                 return response()->json([
-                    'message' => "Vous devez transférer exactement {$expected} FCFA (cash + petite monnaie)."
+                    'message' => "Vous devez transférer exactement {$expected} FCFA (solde du jour + acomptes / factures antérieures)."
                 ], 400);
             }
 
             $montantTotalTransfert = $expected;
-            $smallChangeToSend = $smallChange;
+            $accountToSend = $account;
         }
 
-        if ($cash > (int) $session->solde) {
+        $totalSession = $cash + $account;
+        if ($montantTotalTransfert > $totalSession) {
             return response()->json([
                 'message' => 'Solde insuffisant dans la caisse.'
             ], 400);
@@ -1160,7 +1162,7 @@ class CaisseController extends Controller
                 'caisse_depart_id' => $session->caisse_id,
                 'caisse_reception_id' => $caisseReception->id,
                 'montant_send' => $montantTotalTransfert,
-                'small_change' => $smallChangeToSend,
+                'amount_account' => $accountToSend,
                 'status' => 'pending',
                 'type' => 'debit',
                 'send_by' => $auth->id,
@@ -1170,13 +1172,14 @@ class CaisseController extends Controller
             ]);
 
             $session->update([
-                'etat' => 'FERMEE',
+                'etat' => SessionCaisseStatus::FERMEE->value,
                 'fermeture_ts' => now(),
-                'fonds_fermeture' => $session->solde,
-                'fonds_fermeture_exactly' => $session->solde,
+                'fonds_fermeture' => $totalSession,
+                'fonds_fermeture_exactly' => $totalSession,
                 'current_sold' => 0,
                 'solde' => 0,
                 'sold_without_small_change' => 0,
+                'amount_account' => 0,
                 'updated_by' => $auth->id,
             ]);
 

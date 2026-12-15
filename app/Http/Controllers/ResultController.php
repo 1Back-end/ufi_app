@@ -49,11 +49,19 @@ class ResultController extends Controller
                 "message" => __("Vous devez saisir au moins un résultat avant d'enregistrer !")
             ], 422);
         }
+        $userId = auth()->id();
 
         DB::beginTransaction();
         try {
             foreach ($request->data as $data) {
                 $prestation = Prestation::find($data['prestation_id']);
+                if (!$prestation) {
+                    continue;
+                }
+
+                $prestation->update([
+                    'updated_by' => $userId,
+                ]);
 
                 foreach ($data['results'] as $result) {
                     if (empty($result['result_machine']) && !(is_numeric($result['result_machine']) && $result['result_machine'] == 0)) {
@@ -173,30 +181,61 @@ class ResultController extends Controller
             'data.*.status' => ['required', 'string'],
         ]);
 
-        foreach ($request->data as $data) {
-            $prestation = Prestation::find($data['prestation_id']);
+        $userId = auth()->id();
 
-            foreach ($data['examen_ids'] as $examen_id) {
-                $prestationable = Prestationable::where('prestation_id', $prestation->id)
-                    ->where('prestationable_type', Examen::class)
-                    ->where('prestationable_id', $examen_id)
-                    ->first();
-                $prestationable->update([
-                    'status_examen' => $data['status']
+        DB::beginTransaction();
+        try {
+            foreach ($request->data as $data) {
+                $prestation = Prestation::find($data['prestation_id']);
+
+                if (!$prestation) {
+                    continue;
+                }
+
+                $prestation->update([
+                    'updated_by' => $userId,
                 ]);
 
-                if ($data['status'] === StateExamen::CREATED->value) {
-                    $eltIds = Examen::find($examen_id)->elementPaillasses()->pluck('id')->toArray();
-                    Result::where('prestation_id', $prestation->id)
-                        ->whereIn('element_paillasse_id', $eltIds)
-                        ->forceDelete();
+                foreach ($data['examen_ids'] as $examen_id) {
+                    $prestationable = Prestationable::where('prestation_id', $prestation->id)
+                        ->where('prestationable_type', Examen::class)
+                        ->where('prestationable_id', $examen_id)
+                        ->first();
+
+                    if (!$prestationable) {
+                        continue;
+                    }
+
+                    $prestationable->update([
+                        'status_examen' => $data['status'],
+                    ]);
+
+                    if ($data['status'] === StateExamen::CREATED->value) {
+                        $examen = Examen::find($examen_id);
+                        $eltIds = $examen ? $examen->elementPaillasses()->pluck('id')->toArray() : [];
+
+                        if (!empty($eltIds)) {
+                            Result::where('prestation_id', $prestation->id)
+                                ->whereIn('element_paillasse_id', $eltIds)
+                                ->forceDelete();
+                        }
+                    }
                 }
             }
-        }
 
-        return response()->json([
-            "message" => __("Le status des examens a été modifié avec succès !")
-        ], 202);
+            DB::commit();
+
+            return response()->json([
+                "message" => __("Le status des examens a été modifié avec succès !")
+            ], 202);
+        } catch (\Throwable $e) {
+            DB::rollBack();
+            Log::error($e->getMessage());
+
+            return response()->json([
+                "message" => __("Une erreur est survenue lors de la mise à jour du statut des examens !")
+            ], 500);
+        }
     }
 
     /**
@@ -239,6 +278,7 @@ class ResultController extends Controller
                 $prestation->update([
                     'validated_at' => now(),
                     'validated_by' => auth()->id(),
+                    'updated_by' => auth()->id(),
                 ]);
             }
         }
@@ -295,6 +335,7 @@ class ResultController extends Controller
                 $prestation->update([
                     'cancelled_at' => now(),
                     'cancelled_by' => auth()->id(),
+                    'updated_by' => auth()->id(),
                 ]);
             }
         }

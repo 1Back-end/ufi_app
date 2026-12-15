@@ -124,6 +124,7 @@ class PrestationController extends Controller
      */
     public function index(Request $request)
     {
+        $centreId = $request->header('centre');
         $prestationsQuery = Prestation::with([
             'createdBy:id,nom_utilisateur',
             'updatedBy:id,nom_utilisateur',
@@ -167,6 +168,7 @@ class PrestationController extends Controller
             'results.elementPaillasse.group_populations',
             'results.groupePopulation',
         ])
+            ->where('centre_id', $centreId)
             ->when($request->filled('search'), function (Builder $query) use ($request) {
                 $search = $request->input('search');
                 $query->where(function (Builder $q) use ($search) {
@@ -290,9 +292,7 @@ class PrestationController extends Controller
             ->when($request->input('prestation_id'), function (Builder $query) use ($request) {
                 $query->where('id', $request->input('prestation_id'));
             })
-            ->when($request->input('prestation_id'), fn (Builder $builder) => $builder->where('id', $request->input('prestation_id')))
-            ->where('centre_id', $request->header('centre'));
-
+            ->when($request->input('prestation_id'), fn (Builder $builder) => $builder->where('id', $request->input('prestation_id')));
 
         $prestations = $prestationsQuery->clone()->paginate(
             perPage: $request->input('per_page', 25),
@@ -2190,7 +2190,6 @@ class PrestationController extends Controller
                     'is_result_emitted' => true
                 ]);
 
-                // Gestion de l'archive et calcul du nombre d'impressions
                 $archive = PatientResultArchive::where('prestation_id', $prestation->id)->first();
                 $archiveData = [
                     'delivery_channel_id' => $deliveryChannelId,
@@ -2211,7 +2210,6 @@ class PrestationController extends Controller
                     $printCount = 1;
                 }
 
-                // Vrai duplicata si imprimé plus de 2 fois (c'est-à-dire count >= 3)
                 $isDuplicata = ($printCount > 10);
 
                 $results = $prestation->results;
@@ -2387,6 +2385,7 @@ class PrestationController extends Controller
         Prestation::whereIn('id', $request->prestation_ids)->update([
             'printed_at' => now(),
             'printed_by' => auth()->id(),
+            'updated_by' => auth()->id(),
         ]);
 
         $path = null;
@@ -2568,8 +2567,6 @@ class PrestationController extends Controller
         //        Todo: $consultant = Consultant::find($consultantId);
         //        Todo: $consultant->user()->notify(SendRdvNotification::class);
     }
-
-
     /**
      * Update the status of exams for specified prestations.
      *
@@ -2760,9 +2757,6 @@ class PrestationController extends Controller
             ]
         ], 200);
     }
-
-
-
     /**
      * Update the status of exams for specified prestations.
      *
@@ -3229,7 +3223,6 @@ class PrestationController extends Controller
             ])
             ->when($assurance, fn($q) => $q->whereHas('priseCharge.assureur', fn($q) => $q->where('id', $assurance)));
     }
-
 
     /**
      * @param Request $request

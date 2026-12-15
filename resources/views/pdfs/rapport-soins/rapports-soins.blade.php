@@ -106,7 +106,7 @@
     <div class="mb-2 w-100" style="border-top: 1px double rgb(0, 0, 0, 0.75);"></div>
 
     <h1 class="fs-3 fw-bold text-center text-uppercase">
-        TARIFAIRE DES SOINS DU CENTRE MEDICAL
+        TARIFAIRE DES SOINS
     </h1>
 
     <p class="fst-italic text-end">Date d'impression: {{ now()->format('d/m/Y H:i') }}</p>
