@@ -2,30 +2,46 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class ConsultantPrestationShare extends Model
 {
-    use SoftDeletes;
+    use SoftDeletes,HasFactory;
 
     protected $table = 'consultant_prestation_shares';
 
     protected $fillable = [
         'consultant_id',
         'prestation_type_id',
+        'context',
         'share_rate',
+        'center_share_rate',
         'calculation_type',
         'is_active',
         'created_by',
         'updated_by',
         'price',
+        'center_price',
         'account_id',
         'apply_on_care',
         'apply_on_clients',
-        'apply_on_all_clients'
+        'apply_on_all_clients',
+        'note',
     ];
 
+    protected $casts = [
+        'share_rate' => 'decimal:2',
+        'center_share_rate' => 'decimal:2',
+        'price' => 'decimal:2',
+        'center_price' => 'decimal:2',
+        'is_active' => 'boolean',
+        'apply_on_care' => 'boolean',
+        'apply_on_clients' => 'boolean',
+        'apply_on_all_clients' => 'boolean',
+    ];
 
     public function consultant()
     {
@@ -52,5 +68,4 @@ class ConsultantPrestationShare extends Model
     {
         return $this->belongsTo(User::class, 'updated_by');
     }
-
 }

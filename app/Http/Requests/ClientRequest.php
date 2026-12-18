@@ -21,9 +21,11 @@ class ClientRequest extends FormRequest
     {
         if ($this->isMethod('PUT')) {
             $uniqueEmail = (new Unique('clients', 'email'))->ignore($this->route('client'));
+            $uniqueHealthCard = (new Unique('clients', 'health_card_number'))->ignore($this->route('client'));
         }
         else {
             $uniqueEmail = 'unique:clients,email';
+            $uniqueHealthCard = 'unique:clients,health_card_number';
         }
         return [
             'societe_id' => ['nullable', 'exists:societes,id'],
@@ -50,6 +52,7 @@ class ClientRequest extends FormRequest
             'nom_conjoint_cli' => ['nullable'],
             'prenom_conjoint_cli' => ['nullable'],
             'email' => ['nullable', 'email', $uniqueEmail],
+            'health_card_number' => ['nullable', 'string', 'max:100', $uniqueHealthCard],
             'client_anonyme_cli' => ['boolean'],
             'addresse_cli' => ['nullable'],
             'tel_whatsapp' => ['boolean'],

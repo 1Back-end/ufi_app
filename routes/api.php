@@ -145,6 +145,7 @@ Route::middleware(['activity'])->group(function () {
         Route::patch('/transferts/validate_multiple', [\App\Http\Controllers\CaisseController::class,'validateTransfer']);
         Route::patch('/transferts/revalidate_multiple', [\App\Http\Controllers\CaisseController::class,'revalidateTransfer']);
         Route::patch('/transferts/reject_multiple', [\App\Http\Controllers\CaisseController::class,'rejectTransfer']);
+        Route::post('/transferts/cancel', [\App\Http\Controllers\CaisseController::class, 'cancelTransfer']);
         Route::post('/caisses/change_secret_code', [\App\Http\Controllers\CaisseController::class, 'changeSecretCode']);
         Route::post('caisses/change_secret_code_in_users', [\App\Http\Controllers\CaisseController::class, 'change_secret_code']);
         Route::post('caisses/forgot_secret_code_for_my_caisses', [\App\Http\Controllers\CaisseController::class, 'forgot_secret_code_for_my_caisses']);

@@ -7,12 +7,13 @@ use App\Models\Trait\UpdatingUser;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 
 class Consultant extends Model
 {
-    use HasFactory, UpdatingUser, CreateDefaultUser;
+    use HasFactory, UpdatingUser, CreateDefaultUser,SoftDeletes;
 
     protected $table = 'consultants';
 
@@ -39,7 +40,8 @@ class Consultant extends Model
         'order_number',
         'is_active',
         'is_archived',
-        'can_consult_out_of_schedule'
+        'can_consult_out_of_schedule',
+        'commission_assigned_only'
     ];
 
     protected $appends = ['fullname', 'nb_prestations', 'is_used'];
@@ -155,5 +157,18 @@ class Consultant extends Model
         return Attribute::make(
             get: fn () => Prestation::where('consultant_id', $this->id)->exists(),
         );
+    }
+    public function actes()
+    {
+        return $this->belongsToMany(Acte::class, 'acte_consultant')
+            ->withPivot(['created_by', 'updated_by'])
+            ->withTimestamps();
+    }
+    public function typeActes(): BelongsToMany
+    {
+        return $this->belongsToMany(TypeActe::class, 'consultant_type_acte', 'consultant_id', 'type_acte_id')
+            ->withPivot(['created_by', 'updated_by', 'deleted_at'])
+            ->wherePivotNull('deleted_at')
+            ->withTimestamps();
     }
 }

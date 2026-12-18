@@ -71,7 +71,8 @@ class Prestation extends Model
         'adjusted_by',
         'is_adjustable',
         'recommendated_by_me',
-        'caisse_id'
+        'caisse_id',
+        'is_special'
     ];
 
     protected function casts(): array
@@ -88,6 +89,7 @@ class Prestation extends Model
             'entered_at' => 'datetime',
             'adjusted_at' => 'datetime',
             'is_adjustable' => 'boolean',
+            'is_special' => 'boolean',
         ];
     }
     public function rendezVous()

@@ -33,7 +33,8 @@ class Acte extends Model
         'sub_act_category_id',
         'is_used_for_commission',
         'has_items',
-        'prefix'
+        'prefix',
+        'consultant_id'
     ];
 
     protected function casts(): array
@@ -121,6 +122,12 @@ class Acte extends Model
     public function acteProducts()
     {
         return $this->hasMany(ActeProduct::class, 'acte_id');
+    }
+    public function consultants()
+    {
+        return $this->belongsToMany(Consultant::class, 'acte_consultant')
+            ->withPivot(['created_by', 'updated_by'])
+            ->withTimestamps();
     }
 
 }

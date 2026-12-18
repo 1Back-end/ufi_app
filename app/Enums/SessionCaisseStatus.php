@@ -12,7 +12,7 @@ enum SessionCaisseStatus: string
         return match ($value) {
             self::OUVERTE->value => 'Ouverte',
             self::FERMEE->value => 'Fermée',
-            default => 'Inconnu',
+            default => '',
         };
     }
 

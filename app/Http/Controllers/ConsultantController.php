@@ -9,10 +9,13 @@ use App\Exports\ConsultantExportSearch;
 use App\Imports\ClasseMaladieImport;
 use App\Imports\MedecinImport;
 use App\Imports\PescripteursImport;
+use App\Models\Acte;
+use App\Models\ActeConsultant;
 use App\Models\CampagneFacture;
 use App\Models\Centre;
 use App\Models\ConsultantDisponibilite;
 use App\Models\ConsultantDuplicatesArchive;
+use App\Models\ConsultantTypeActe;
 use App\Models\Consultation;
 use App\Models\ConventionAssocie;
 use App\Models\PatientArchive;
@@ -63,7 +66,8 @@ class ConsultantController extends Controller
             'creator',
             'updater',
             'prestations',
-            'specialite'
+            'specialite',
+            'typeActes'
         ]);
         if ($request->filled('type')) {
             $consultants->where('type', $request->type);
@@ -189,7 +193,8 @@ class ConsultantController extends Controller
             'creator',
             'updater',
             'prestations.prestationType',
-            'specialite'
+            'specialite',
+            'typeActes'
             ])
             ->findOrFail($id);
         return response()->json($consultant);
@@ -208,6 +213,14 @@ class ConsultantController extends Controller
             "filename" => $fileName,
             "url" => Storage::disk('exportconsultants')->url($fileName)
         ]);
+    }
+    /**
+     * @permission ConsultantController::store_commisions
+     * @permission_desc Activer le calcul des commissions d'un consultant
+     */
+    public function store_commisions(Request $request)
+    {
+
     }
 
     /**
@@ -238,16 +251,26 @@ class ConsultantController extends Controller
 
                 'TelWhatsApp' => 'nullable|boolean',
                 'is_used_commission' => 'nullable|boolean',
+                'commission_assigned_only' => 'nullable|boolean',
+
+                'type_acte_ids' => 'nullable|array',
+                'type_acte_ids.*' => 'integer|exists:type_actes,id',
 
                 'jours' => 'nullable|array',
             ]);
 
-            $data['TelWhatsApp'] = $request->boolean('TelWhatsApp');
-            $data['is_used_commission'] = $request->boolean('is_used_commission');
+            $titre = Titre::find($data['code_titre']);
+            if (!$titre) {
+                return response()->json([
+                    'message' => 'Titre introuvable',
+                ], 404);
+            }
 
-            $data['created_by'] = $auth->id;
-
-            $consultant = Consultant::create($data);
+            $isUsedCommission = $request->boolean('is_used_commission');
+            $commissionAssignedOnly = $isUsedCommission && $request->boolean('commission_assigned_only');
+            $typeActeIds = $commissionAssignedOnly
+                ? array_values(array_unique(array_map('intval', $data['type_acte_ids'] ?? [])))
+                : [];
 
             $joursMap = [
                 'Lundi' => 1,
@@ -259,45 +282,144 @@ class ConsultantController extends Controller
                 'Dimanche' => 7,
             ];
 
-            if (($data['type'] === TypeConsultEnum::INTERNE->value || $data['type'] === TypeConsultEnum::SUR_RENDEZ_VOUS->value) && !empty($request->jours)) {
+            $result = DB::transaction(function () use (
+                $data,
+                $request,
+                $auth,
+                $titre,
+                $isUsedCommission,
+                $commissionAssignedOnly,
+                $typeActeIds,
+                $joursMap
+            ) {
+                $nomcomplet = trim(
+                    $titre->nom_titre . ' ' . $data['nom'] . ' ' . ($data['prenom'] ?? '')
+                );
 
-                foreach ($request->jours as $jourNom => $plages) {
+                $consultant = Consultant::create([
+                    'code_hopi' => $data['code_hopi'],
+                    'code_service_hopi' => $data['code_service_hopi'],
+                    'code_specialite' => $data['code_specialite'],
+                    'code_titre' => $data['code_titre'],
+                    'nom' => $data['nom'],
+                    'prenom' => $data['prenom'] ?? null,
+                    'nomcomplet' => $nomcomplet,
+                    'order_number' => $data['order_number'] ?? null,
+                    'tel' => $data['tel'],
+                    'tel1' => $data['tel1'] ?? null,
+                    'email' => $data['email'] ?? null,
+                    'type' => $data['type'],
+                    'TelWhatsApp' => $request->boolean('TelWhatsApp'),
+                    'is_used_commission' => $isUsedCommission,
+                    'commission_assigned_only' => $commissionAssignedOnly,
+                    'created_by' => $auth->id,
+                    'updated_by' => $auth->id,
+                ]);
 
-                    $jourInt = $joursMap[$jourNom] ?? null;
-                    if (!$jourInt) continue;
-
-                    foreach ($plages as $plage) {
-
-                        if (empty($plage['heure_debut']) || empty($plage['heure_fin'])) {
+                if (
+                    ($data['type'] === TypeConsultEnum::INTERNE->value || $data['type'] === TypeConsultEnum::SUR_RENDEZ_VOUS->value)
+                    && !empty($request->jours)
+                ) {
+                    foreach ($request->jours as $jourNom => $plages) {
+                        $jourInt = $joursMap[$jourNom] ?? null;
+                        if (!$jourInt || !is_array($plages)) {
                             continue;
                         }
 
-                        ConsultantDisponibilite::create([
-                            'consultant_id' => $consultant->id,
-                            'jour' => $jourInt,
-                            'heure_debut' => $plage['heure_debut'],
-                            'heure_fin' => $plage['heure_fin'],
-                            'created_by' => $auth->id,
-                            'updated_by' => $auth->id,
-                        ]);
+                        foreach ($plages as $plage) {
+                            if (empty($plage['heure_debut']) || empty($plage['heure_fin'])) {
+                                continue;
+                            }
+
+                            ConsultantDisponibilite::create([
+                                'consultant_id' => $consultant->id,
+                                'jour' => $jourInt,
+                                'heure_debut' => $plage['heure_debut'],
+                                'heure_fin' => $plage['heure_fin'],
+                                'created_by' => $auth->id,
+                                'updated_by' => $auth->id,
+                            ]);
+                        }
                     }
                 }
-            }
+
+                $updatedActesCount = 0;
+
+                if ($commissionAssignedOnly && !empty($typeActeIds)) {
+                    $now = now();
+
+                    // 1. Pivot consultant_type_acte (périmètre par catégorie)
+                    $pivotRows = array_map(fn (int $typeActeId) => [
+                        'consultant_id' => $consultant->id,
+                        'type_acte_id' => $typeActeId,
+                        'created_by' => $auth->id,
+                        'updated_by' => $auth->id,
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ], $typeActeIds);
+
+                    ConsultantTypeActe::upsert(
+                        $pivotRows,
+                        ['consultant_id', 'type_acte_id'],
+                        ['updated_by', 'updated_at', 'deleted_at']
+                    );
+
+                    ConsultantTypeActe::withTrashed()
+                        ->where('consultant_id', $consultant->id)
+                        ->whereIn('type_acte_id', $typeActeIds)
+                        ->update([
+                            'deleted_at' => null,
+                            'updated_by' => $auth->id,
+                            'updated_at' => $now,
+                        ]);
+
+                    // 2. Actes des catégories sélectionnées : activer commission + lier via acte_consultant
+                    $acteIds = Acte::whereIn('type_acte_id', $typeActeIds)->pluck('id');
+
+                    if ($acteIds->isNotEmpty()) {
+                        Acte::whereIn('id', $acteIds)->update([
+                            'is_used_for_commission' => true,
+                            'updated_by' => $auth->id,
+                            'updated_at' => $now,
+                        ]);
+
+                        $acteConsultantRows = $acteIds->map(fn ($acteId) => [
+                            'acte_id' => $acteId,
+                            'consultant_id' => $consultant->id,
+                            'created_by' => $auth->id,
+                            'updated_by' => $auth->id,
+                            'created_at' => $now,
+                            'updated_at' => $now,
+                        ])->all();
+
+                        ActeConsultant::upsert(
+                            $acteConsultantRows,
+                            ['acte_id', 'consultant_id'],
+                            ['updated_by', 'updated_at']
+                        );
+
+                        $updatedActesCount = count($acteConsultantRows);
+                    }
+                }
+
+                return [
+                    'consultant' => $consultant->load('disponibilites'),
+                    'updated_actes_count' => $updatedActesCount,
+                ];
+            });
 
             return response()->json([
                 'message' => 'Consultant et disponibilités enregistrés avec succès.',
-                'consultant' => $consultant->load('disponibilites'),
+                'consultant' => $result['consultant'],
+                'updated_actes_count' => $result['updated_actes_count'],
             ], 201);
 
         } catch (\Illuminate\Validation\ValidationException $e) {
-
             return response()->json([
                 'message' => 'Erreur de validation des données.',
                 'errors' => $e->errors(),
             ], 422);
-
         } catch (\Exception $e) {
-
             return response()->json([
                 'message' => 'Une erreur technique est survenue lors de l’enregistrement.',
                 'error' => $e->getMessage(),
@@ -330,7 +452,6 @@ class ConsultantController extends Controller
                 'nom' => 'required|string',
                 'prenom' => 'nullable|string',
 
-
                 'order_number' => 'nullable|string|unique:consultants,order_number,' . $consultant->id,
 
                 'tel' => 'required|string|unique:consultants,tel,' . $consultant->id,
@@ -341,27 +462,27 @@ class ConsultantController extends Controller
 
                 'TelWhatsApp' => 'nullable|boolean',
                 'is_used_commission' => 'nullable|boolean',
+                'commission_assigned_only' => 'nullable|boolean',
+
+                'type_acte_ids' => 'nullable|array',
+                'type_acte_ids.*' => 'integer|exists:type_actes,id',
 
                 'jours' => 'nullable|array',
             ]);
 
-            $data['TelWhatsApp'] = $request->boolean('TelWhatsApp');
-            $data['is_used_commission'] = $request->boolean('is_used_commission');
-
             $titre = Titre::find($data['code_titre']);
-
             if (!$titre) {
                 return response()->json([
                     'message' => 'Titre introuvable',
                 ], 404);
             }
-            $data['nomcomplet'] = trim(
-                $titre->nom_titre . ' ' . $data['nom'] . ' ' . $data['prenom']
-            );
 
-            $data['updated_by'] = $auth->id;
-
-            $consultant->update($data);
+            $isUsedCommission = $request->boolean('is_used_commission');
+            $commissionAssignedOnly = $isUsedCommission && $request->boolean('commission_assigned_only');
+            $hasTypeActeIdsKey = $request->exists('type_acte_ids');
+            $typeActeIds = $commissionAssignedOnly
+                ? array_values(array_unique(array_map('intval', $data['type_acte_ids'] ?? [])))
+                : [];
 
             $joursMap = [
                 'Lundi' => 1,
@@ -373,47 +494,178 @@ class ConsultantController extends Controller
                 'Dimanche' => 7,
             ];
 
-            ConsultantDisponibilite::where('consultant_id', $consultant->id)->delete();
+            $result = DB::transaction(function () use (
+                $consultant,
+                $data,
+                $request,
+                $auth,
+                $titre,
+                $isUsedCommission,
+                $commissionAssignedOnly,
+                $hasTypeActeIdsKey,
+                $typeActeIds,
+                $joursMap
+            ) {
+                $nomcomplet = trim(
+                    $titre->nom_titre . ' ' . $data['nom'] . ' ' . ($data['prenom'] ?? '')
+                );
 
-            if (($data['type'] === TypeConsultEnum::INTERNE->value || $data['type'] === TypeConsultEnum::SUR_RENDEZ_VOUS->value) && !empty($request->jours)) {
+                $consultant->update([
+                    'code_hopi' => $data['code_hopi'],
+                    'code_service_hopi' => $data['code_service_hopi'],
+                    'code_specialite' => $data['code_specialite'],
+                    'code_titre' => $data['code_titre'],
+                    'nom' => $data['nom'],
+                    'prenom' => $data['prenom'] ?? null,
+                    'nomcomplet' => $nomcomplet,
+                    'order_number' => $data['order_number'] ?? null,
+                    'tel' => $data['tel'],
+                    'tel1' => $data['tel1'] ?? null,
+                    'email' => $data['email'] ?? null,
+                    'type' => $data['type'],
+                    'TelWhatsApp' => $request->boolean('TelWhatsApp'),
+                    'is_used_commission' => $isUsedCommission,
+                    'commission_assigned_only' => $commissionAssignedOnly,
+                    'updated_by' => $auth->id,
+                ]);
 
-                foreach ($request->jours as $jourNom => $plages) {
+                // Disponibilités
+                ConsultantDisponibilite::where('consultant_id', $consultant->id)->delete();
 
-                    $jourInt = $joursMap[$jourNom] ?? null;
-                    if (!$jourInt) continue;
-
-                    foreach ($plages as $plage) {
-
-                        if (empty($plage['heure_debut']) || empty($plage['heure_fin'])) {
+                if (
+                    ($data['type'] === TypeConsultEnum::INTERNE->value || $data['type'] === TypeConsultEnum::SUR_RENDEZ_VOUS->value)
+                    && !empty($request->jours)
+                ) {
+                    foreach ($request->jours as $jourNom => $plages) {
+                        $jourInt = $joursMap[$jourNom] ?? null;
+                        if (!$jourInt || !is_array($plages)) {
                             continue;
                         }
 
-                        ConsultantDisponibilite::create([
-                            'consultant_id' => $consultant->id,
-                            'jour' => $jourInt,
-                            'heure_debut' => $plage['heure_debut'],
-                            'heure_fin' => $plage['heure_fin'],
-                            'created_by' => $auth->id,
-                            'updated_by' => $auth->id,
-                        ]);
+                        foreach ($plages as $plage) {
+                            if (empty($plage['heure_debut']) || empty($plage['heure_fin'])) {
+                                continue;
+                            }
+
+                            ConsultantDisponibilite::create([
+                                'consultant_id' => $consultant->id,
+                                'jour' => $jourInt,
+                                'heure_debut' => $plage['heure_debut'],
+                                'heure_fin' => $plage['heure_fin'],
+                                'created_by' => $auth->id,
+                                'updated_by' => $auth->id,
+                            ]);
+                        }
                     }
                 }
-            }
+
+                $updatedActesCount = 0;
+                $now = now();
+
+                if ($commissionAssignedOnly) {
+                    $existingQuery = ConsultantTypeActe::where('consultant_id', $consultant->id);
+
+                    if (!empty($typeActeIds)) {
+                        (clone $existingQuery)
+                            ->whereNotIn('type_acte_id', $typeActeIds)
+                            ->update([
+                                'deleted_at' => $now,
+                                'updated_by' => $auth->id,
+                            ]);
+
+                        $pivotRows = array_map(fn (int $typeActeId) => [
+                            'consultant_id' => $consultant->id,
+                            'type_acte_id' => $typeActeId,
+                            'created_by' => $auth->id,
+                            'updated_by' => $auth->id,
+                            'created_at' => $now,
+                            'updated_at' => $now,
+                        ], $typeActeIds);
+
+                        ConsultantTypeActe::upsert(
+                            $pivotRows,
+                            ['consultant_id', 'type_acte_id'],
+                            ['updated_by', 'updated_at', 'deleted_at']
+                        );
+
+                        ConsultantTypeActe::withTrashed()
+                            ->where('consultant_id', $consultant->id)
+                            ->whereIn('type_acte_id', $typeActeIds)
+                            ->update([
+                                'deleted_at' => null,
+                                'updated_by' => $auth->id,
+                                'updated_at' => $now,
+                            ]);
+
+                        $acteIds = Acte::whereIn('type_acte_id', $typeActeIds)->pluck('id');
+
+                        if ($acteIds->isNotEmpty()) {
+                            Acte::whereIn('id', $acteIds)->update([
+                                'is_used_for_commission' => true,
+                                'updated_by' => $auth->id,
+                                'updated_at' => $now,
+                            ]);
+
+                            ActeConsultant::where('consultant_id', $consultant->id)
+                                ->whereNotIn('acte_id', $acteIds)
+                                ->delete();
+
+                            $acteConsultantRows = $acteIds->map(fn ($acteId) => [
+                                'acte_id' => $acteId,
+                                'consultant_id' => $consultant->id,
+                                'created_by' => $auth->id,
+                                'updated_by' => $auth->id,
+                                'created_at' => $now,
+                                'updated_at' => $now,
+                            ])->all();
+
+                            ActeConsultant::upsert(
+                                $acteConsultantRows,
+                                ['acte_id', 'consultant_id'],
+                                ['updated_by', 'updated_at']
+                            );
+
+                            $updatedActesCount = count($acteConsultantRows);
+                        } else {
+                            ActeConsultant::where('consultant_id', $consultant->id)->delete();
+                        }
+                    } elseif ($hasTypeActeIdsKey) {
+                        $existingQuery->update([
+                            'deleted_at' => $now,
+                            'updated_by' => $auth->id,
+                        ]);
+
+                        ActeConsultant::where('consultant_id', $consultant->id)->delete();
+                    }
+                } else {
+                    ConsultantTypeActe::where('consultant_id', $consultant->id)
+                        ->whereNull('deleted_at')
+                        ->update([
+                            'deleted_at' => $now,
+                            'updated_by' => $auth->id,
+                        ]);
+
+                    ActeConsultant::where('consultant_id', $consultant->id)->delete();
+                }
+
+                return [
+                    'consultant' => $consultant->load('disponibilites'),
+                    'updated_actes_count' => $updatedActesCount,
+                ];
+            });
 
             return response()->json([
                 'message' => 'Le profil du consultant a été mis à jour avec succès !',
-                'consultant' => $consultant->load('disponibilites'),
+                'consultant' => $result['consultant'],
+                'updated_actes_count' => $result['updated_actes_count'],
             ], 200);
 
         } catch (\Illuminate\Validation\ValidationException $e) {
-
             return response()->json([
                 'message' => 'Erreur de validation des informations fournies.',
                 'errors' => $e->errors(),
             ], 422);
-
         } catch (\Exception $e) {
-
             return response()->json([
                 'message' => 'Une erreur inattendue est survenue lors de la mise à jour du consultant.',
                 'error' => $e->getMessage(),

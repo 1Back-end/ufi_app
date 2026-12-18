@@ -53,6 +53,7 @@ class Client extends Model
         'urgent_contact',
         'urgent_contact_number',
         'religion',
+        'health_card_number'
     ];
 
     protected $appends = ['age', 'validity_card', 'age_month', 'fullname','age_client'];
