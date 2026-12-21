@@ -30,7 +30,7 @@ class SessionCaisse extends Model
         'pause_ts',
         'current_sold',
         'sold_without_small_change',
-        'amount_account'
+        'amount_account',
     ];
 
     protected $casts = [
@@ -39,36 +39,24 @@ class SessionCaisse extends Model
         'fermeture_ts' => 'datetime',
         'pause_ts' => 'datetime',
     ];
-
-
     public function utilisateur()
     {
         return $this->belongsTo(User::class, 'user_id');
     }
-
-    // Caisse
     public function caisse()
     {
         return $this->belongsTo(Caisse::class, 'caisse_id');
     }
-
-    // Centre
     public function centre()
     {
         return $this->belongsTo(Centre::class, 'centre_id');
     }
-
-    // Créé par
     public function creator()
     {
         return $this->belongsTo(User::class, 'created_by');
     }
-
-    // Mis à jour par
     public function updator()
     {
         return $this->belongsTo(User::class, 'updated_by');
     }
-
-    //
 }

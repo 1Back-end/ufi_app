@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\TransfertCaisseStatus;
 use App\Models\Caisse;
 use App\Models\SessionCaisse;
 use App\Models\TransfertFonds;
@@ -183,7 +184,7 @@ class SessionCaisseController extends Controller
             'validated'
         ])
             ->where('centre_id', $centreId)
-            ->where('status', 'validated');
+            ->where('status', TransfertCaisseStatus::VALIDATED->value);
 
         if ($request->filled('start_date') && $request->filled('end_date')) {
             $startDate = Carbon::parse($request->input('start_date'))->startOfDay();
@@ -242,10 +243,17 @@ class SessionCaisseController extends Controller
         $centreId = $request->header('centre');
 
         $query = TransfertFondsTampon::with([
-                'creator', 'updater', 'centre', 'caisse_depart', 'caisse_reception', 'sender','session'
+            'creator',
+            'updater',
+            'centre',
+            'caisse_depart',
+            'caisse_reception',
+            'sender',
+            'session',
+            'cancelled'
         ])
             ->where('centre_id', $centreId)
-            ->where('status', '!=', 'validated');
+            ->whereIn('status', TransfertCaisseStatus::activeOrArchivedValues());
 
         if (!$user->can('view_all_transferts')) {
             if ($user->can('view_my_transferts')) {
@@ -280,8 +288,6 @@ class SessionCaisseController extends Controller
         }
     }
 
-
-
     /**
      * @return JsonResponse
      *
@@ -296,7 +302,14 @@ class SessionCaisseController extends Controller
         $centreId = $request->header('centre');
 
         $query = TransfertFondsTampon::with([
-            'creator', 'updater', 'centre', 'caisse_depart', 'caisse_reception', 'sender', 'session'
+            'creator',
+            'updater',
+            'centre',
+            'caisse_depart',
+            'caisse_reception',
+            'sender',
+            'session',
+            'cancelled'
         ])
             ->where('centre_id', $centreId)
             ->where(function ($q) use ($user) {
@@ -374,7 +387,7 @@ class SessionCaisseController extends Controller
 
         try {
             $old = TransfertFondsTampon::where('id', $validated['id'])
-                ->where('status', 'cancelled')
+                ->whereIn('status', ['cancelled', 'rejected'])
                 ->where('centre_id', $centreId)
                 ->first();
 

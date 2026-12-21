@@ -3,6 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Enums\AppointmentDuration;
+use App\Enums\CommissionCalculationType;
+use App\Enums\CommissionContext;
+use App\Enums\CommissionStatus;
 use App\Enums\RendezVousType;
 use App\Enums\StateExamen;
 use App\Enums\StateFacture;
@@ -14,6 +17,7 @@ use App\Http\Requests\PrestationRequest;
 use App\Mail\PatientResultCodeMail;
 use App\Mail\PatientResultSecuredMail;
 use App\Models\Acte;
+use App\Models\ActeConsultant;
 use App\Models\Assureur;
 use App\Models\Caisse;
 use App\Models\Centre;
@@ -531,8 +535,6 @@ class PrestationController extends Controller
         ]);
     }
 
-
-
     private function checkUserPrestationsNotRegulated(int $userId, int $centreId)
     {
         $dateLimit = Carbon::now()->subDays(3)->startOfDay();
@@ -813,13 +815,6 @@ class PrestationController extends Controller
                 return response()->json($errorConflit, Response::HTTP_CONFLICT);
             }
 
-//            if (in_array($request->input('type'), [TypePrestation::PRODUITS->value])) {
-//                $productItems = $request->products ?? [];
-//                if (!empty($productItems)) {
-//                    $this->processProductBatches($productItems, null, true);
-//                }
-//            }
-
             $data = $this->getDataForPriseEnCharge($request, $data);
 
             if ((string)$request->input('type') === (string)TypePrestation::LABORATOIR->value && $request->has('examens')) {
@@ -849,14 +844,6 @@ class PrestationController extends Controller
             }
 
             $this->attachElementWithPrestation($request, $prestation);
-
-//            if (in_array($request->input('type'), [TypePrestation::PRODUITS->value])) {
-//                $productItems = $request->products ?? [];
-//                if (!empty($productItems)) {
-//                    $this->processProductBatches($productItems, $prestation->id, false);
-//                }
-//            }
-
 
             if (in_array($data['regulated'], [2, 8]) || $data['payable_by']) {
                 save_facture($prestation, $centre, 2);
@@ -1008,11 +995,10 @@ class PrestationController extends Controller
                 $prestation->result_delivered_at = $this->calculateResultDeliveryDate($request->input('examens'));
                 $prestation->save();
             }
-            $this->attachElementWithPrestation($request, $prestation, true);
-
             if ($prestation->factures()->count()) {
-                save_facture($prestation, $prestation->centre->id, 2);
+                $prestation->factures()->delete();
             }
+            $this->attachElementWithPrestation($request, $prestation, true);
 
             if (isset($data['payable_by']) && $data['payable_by'] && $request->file('payable_by_file')) {
                 upload_media(
@@ -1320,8 +1306,6 @@ class PrestationController extends Controller
         ]);
     }
 
-
-
     public function calculateFactureAmounts(Request $request)
     {
         $request->validate([
@@ -1390,72 +1374,6 @@ class PrestationController extends Controller
         ]);
     }
 
-
-
-//    public function getFacturesInProgress(Request $request)
-//    {
-//        $request->validate([
-//            'assurance' => ['', 'exists:assureurs,id'],
-//            'payable_by' => ['', 'exists:clients,id'],
-//            'start_date' => ['required', 'date'],
-//            'end_date' => ['required', 'date'],
-//        ]);
-//
-//        $lastFactures = false;
-//        $dateLatestFacture = '';
-//
-//        $latestPrestations = Prestation::filterInProgress(
-//            startDate: $request->input('start_date'),
-//            endDate: $request->input('end_date'),
-//            assurance: $request->input('assurance'),
-//            payableBy: $request->input('payable_by'),
-//            latestFacture: true
-//        )->paginate(
-//            perPage: $request->input('per_page', 25),
-//            page: $request->input('page', 1)
-//        );
-//
-//        if ($latestPrestations->isEmpty()) {
-//            $prestations = Prestation::filterInProgress(
-//                startDate: $request->input('start_date'),
-//                endDate: $request->input('end_date'),
-//                assurance: $request->input('assurance'),
-//                payableBy: $request->input('payable_by'),
-//                search: $request->input('search'),
-//            )
-//                ->paginate(
-//                    perPage: $request->input('per_page', 25),
-//                    page: $request->input('page', 1)
-//                );
-//        } else {
-//            $lastFactures = true;
-//            $dateLatestFacture = $latestPrestations->first()->factures->first()->date_fact;
-//            $prestations = $latestPrestations;
-//        }
-//
-//        $column = $request->input('assurance') ? 'amount_pc' : 'amount_client';
-//        $totalAmount = DB::table('factures')
-//            ->join('prestations', 'factures.prestation_id', '=', 'prestations.id')
-//            ->where('factures.type', 2)
-//            ->whereIn('factures.state', [StateFacture::IN_PROGRESS->value,StateFacture::CREATE->value])
-//            ->when($lastFactures, fn($query) => $query->whereDate('prestations.created_at', '<', $request->input('start_date')))
-//            ->where('prestations.centre_id', $request->header('centre'))
-//            ->when($request->input('assurance'), fn($q) => $q->where('prise_en_charges.assureur_id', $request->input('assurance')))
-//            ->when($request->input('payable_by'), fn($q) => $q->where('prestations.payable_by', $request->input('payable_by')))
-//            ->when($request->input('payable_by'), fn($q) => $q->join('clients', 'prestations.payable_by', '=', 'clients.id'))
-//            ->when($request->input('assurance'), fn($q) => $q->join('prise_en_charges', 'prestations.prise_charge_id', '=', 'prise_en_charges.id'))
-//            ->selectRaw("SUM(factures.$column) / 100 as total")
-//            ->value('total');
-//
-//        return response()->json([
-//            'prestations' => $prestations,
-//            'regulation_methods' => RegulationMethod::get()->toArray(),
-//            'last_factures' => $lastFactures,
-//            'date_latest_facture' => $dateLatestFacture,
-//            'total_amount' => round($totalAmount, 2)
-//        ]);
-//    }
-
     protected function attachElementWithPrestation(PrestationRequest $request, Prestation $prestation, bool $update = false)
     {
         $prestationDuration = Setting::where('key', 'rdv_duration')->first()->value;
@@ -1469,366 +1387,478 @@ class PrestationController extends Controller
                 if ($update) {
                     $prestation->actes()->detach();
                 }
-                $consultantShare = ConsultantPrestationShare::where('consultant_id', $request->input('consultant_id'))
-                    ->where('prestation_type_id', 1)
-                    ->where('is_active', true)
-                    ->first();
 
-                $totalConsultantAmount = 0;
-                $globalStatus = 'cancelled';
-                $isFullCoverage = $prestation->priseCharge && (float) $prestation->priseCharge->taux_pc === 100.0;
+                $hasPriseEnCharge = !empty($prestation->priseCharge)
+                    || !empty($prestation->prise_en_charge_id)
+                    || (float) ($prestation->amount_pc ?? 0) > 0;
+                $hasPayableBy = !empty($prestation->payable_by)
+                    || !empty($prestation->convention_id);
 
-                foreach ($request->post('actes') as $item) {
-                    $pu = $item['pu'];
-                    $b = $item['b'];
-                    $kModulateur = $item['k_modulateur'];
-                    $acte = Acte::find($item['id']);
-                    $isUsedForCommission = filter_var(data_get($item, 'is_used_for_commission', $acte?->is_used_for_commission), FILTER_VALIDATE_BOOLEAN);
+                $consultantId = $request->input('consultant_id');
+                $consultant = $consultantId ? Consultant::find($consultantId) : null;
 
-                    $consultantAmount = 0;
-                    $canCalculate = false;
+                $consultantCanReceiveCommission = (bool) ($consultant?->is_used_commission ?? false);
+                $commissionAssignedOnly = (bool) ($consultant?->commission_assigned_only ?? false);
 
-                    if ($isUsedForCommission && $consultantShare) {
-                        $isCarepriseCharge = (bool) ($prestation->priseCharge);
-                        $isCarepayable_by = (bool) ($prestation->payable_by);
+                $isEligibleForCommission = !$hasPriseEnCharge
+                    && !$hasPayableBy
+                    && $consultantCanReceiveCommission;
 
-                        $applyOnClients = (int) $consultantShare->apply_on_clients === 1;
-                        $applyOnCare = (int) $consultantShare->apply_on_care === 1;
-                        $applyOnAllClients = (int) $consultantShare->apply_on_all_clients === 1;
+                $isSpecial = (bool) ($prestation->is_special ?? $request->boolean('is_special'));
+                $context = CommissionContext::fromSpecial($isSpecial);
 
-                        if ($applyOnAllClients && !$isCarepriseCharge && !$isCarepayable_by) {
-                            $canCalculate = true;
-                        }
+                $consultantShare = $isEligibleForCommission
+                    ? (ConsultantPrestationShare::where('consultant_id', $consultantId)
+                        ->where('prestation_type_id', TypePrestation::ACTES->value)
+                        ->where('context', $context->value)
+                        ->where('is_active', true)
+                        ->first()
+                        ?? ConsultantPrestationShare::where('consultant_id', $consultantId)
+                            ->where('prestation_type_id', TypePrestation::ACTES->value)
+                            ->where('context', CommissionContext::STANDARD->value)
+                            ->where('is_active', true)
+                            ->first())
+                    : null;
 
-                        if ($isCarepriseCharge && $applyOnCare) {
-                            $canCalculate = true;
-                        }
+                $calcType = CommissionCalculationType::tryFrom((string) ($consultantShare?->calculation_type ?? ''))
+                    ?? CommissionCalculationType::FIXED;
 
-                        if ($isCarepayable_by && $applyOnClients) {
-                            $canCalculate = true;
+                $items = $request->post('actes', []);
+                $itemIds = array_values(array_filter(array_map(
+                    fn ($item) => !empty($item['id']) ? (int) $item['id'] : null,
+                    $items
+                )));
+
+                $actesById = !empty($itemIds)
+                    ? Acte::whereIn('id', $itemIds)->get()->keyBy('id')
+                    : collect();
+
+                $assignedActeIds = ($isEligibleForCommission && $commissionAssignedOnly && !empty($itemIds))
+                    ? ActeConsultant::where('consultant_id', $consultantId)
+                        ->whereIn('acte_id', $itemIds)
+                        ->pluck('acte_id')
+                        ->map(fn ($id) => (int) $id)
+                        ->flip()
+                        ->all()
+                    : [];
+
+                $totalConsultantAmount = 0.0;
+                $globalStatus = CommissionStatus::CANCELLED;
+
+                foreach ($items as $item) {
+                    $acteId = !empty($item['id']) ? (int) $item['id'] : null;
+                    $acte = $acteId ? $actesById->get($acteId) : null;
+
+                    $pu = (float) ($item['pu'] ?? 0);
+                    $b = (float) ($item['b'] ?? 0);
+                    $kModulateur = (float) ($item['k_modulateur'] ?? 0);
+                    $quantity = max(1, (int) ($item['quantity'] ?? 1));
+                    $remise = (float) ($item['remise'] ?? 0);
+
+                    $finalPu = (!empty($item['pu']) && (float) $item['pu'] > 0)
+                        ? (float) $item['pu']
+                        : ($prestation->priseCharge ? ($b * $kModulateur) : $pu);
+
+                    $consultantAmount = 0.0;
+                    $status = CommissionStatus::CANCELLED;
+
+                    if ($isEligibleForCommission) {
+                        $isUsedForCommission = filter_var(
+                            data_get($item, 'is_used_for_commission', $acte?->is_used_for_commission),
+                            FILTER_VALIDATE_BOOLEAN
+                        );
+
+                        $isAssignedToConsultant = !$commissionAssignedOnly
+                            || ($acteId !== null && isset($assignedActeIds[$acteId]));
+
+                        if ($isUsedForCommission && $isAssignedToConsultant && $consultantShare) {
+                            $baseAmount = round(($finalPu * $quantity) * (1 - min($remise, 100) / 100), 2);
+                            $fixedAmount = $consultantShare->price !== null
+                                ? (float) $consultantShare->price * $quantity
+                                : null;
+
+                            $consultantAmount = $calcType->calculate(
+                                $baseAmount,
+                                $fixedAmount,
+                                $consultantShare->share_rate !== null ? (float) $consultantShare->share_rate : null
+                            );
+
+                            $status = CommissionStatus::PENDING;
+                            $globalStatus = CommissionStatus::PENDING;
                         }
                     }
-
-                    if ($canCalculate && $consultantShare) {
-                        if (!empty($consultantShare->price) && (float) $consultantShare->price > 0) {
-                            $consultantAmount = (float) $consultantShare->price;
-                        } else {
-                            $consultantAmount = ($pu * (float) ($consultantShare->share_rate ?? 0)) / 100;
-                        }
-                    }
-
-                    if ($isFullCoverage && $isUsedForCommission && $canCalculate) {
-                        $finalStatus = 'available';
-                    } elseif ($isUsedForCommission && $canCalculate) {
-                        $finalStatus = 'pending';
-                    } else {
-                        $finalStatus = 'cancelled';
-                    }
-
-                    if ($finalStatus === 'pending') {
-                        $globalStatus = 'pending';
-                    } elseif ($isFullCoverage && $globalStatus !== 'pending') {
-                        $globalStatus = 'available';
-                    }
-                    $finalPu = (!empty($item['pu']) && $item['pu'] > 0) ? $item['pu'] : ($prestation->priseCharge ? $b * $kModulateur : $pu);
 
                     $prestation->actes()->attach($item['id'], [
-                        'remise' => $item['remise'],
-                        'quantity' => $item['quantity'],
+                        'remise' => $item['remise'] ?? 0,
+                        'quantity' => $quantity,
                         'date_rdv' => $item['date_rdv'],
-                        'date_rdv_end' => Carbon::createFromTimeString($item['date_rdv'])->addMinutes((int)$prestationDuration),
+                        'date_rdv_end' => Carbon::createFromTimeString($item['date_rdv'])->addMinutes((int) $prestationDuration),
                         'b' => $b,
                         'k_modulateur' => $kModulateur,
                         'pu' => $finalPu,
                         'consultant_amount' => $consultantAmount,
-                        'consultant_amount_status' => $finalStatus,
+                        'consultant_amount_status' => $status->value,
                         'day_of_week' => $item['day_of_week'] ?? null,
                     ]);
 
                     $totalConsultantAmount += $consultantAmount;
-                    $this->createRdv($prestation, $request->input('consultant_id'), $request->input('client_id'), $item['date_rdv']);
+                    $this->createRdv($prestation, $consultantId, $request->input('client_id'), $item['date_rdv']);
                 }
-                $prestation->update([
-                    'consultant_amount' => $totalConsultantAmount,
-                    'consultant_amount_status' => $globalStatus,
-                ]);
+
+                if ($isEligibleForCommission) {
+                    $prestation->update([
+                        'consultant_amount' => round($totalConsultantAmount, 2),
+                        'consultant_amount_status' => $globalStatus->value,
+                    ]);
+                }
                 break;
             case TypePrestation::SOINS->value:
                 if ($update) {
                     $prestation->soins()->detach();
                 }
 
-                $consultantShare = ConsultantPrestationShare::where('consultant_id', $request->input('consultant_id'))
-                    ->where('prestation_type_id', 3)->where('is_active', true)->first();
-                $totalConsultantAmount = 0;
-                $globalStatus = 'cancelled';
-                $isFullCoverage = $prestation->priseCharge && (float) $prestation->priseCharge->taux_pc === 100.0;
+                $hasPriseEnCharge = !empty($prestation->priseCharge)
+                    || !empty($prestation->prise_en_charge_id)
+                    || (float) ($prestation->amount_pc ?? 0) > 0;
+                $hasPayableBy = !empty($prestation->payable_by)
+                    || !empty($prestation->convention_id);
+                $isEligibleForCommission = !$hasPriseEnCharge && !$hasPayableBy;
 
-                foreach ($request->post('soins') as $item) {
-                    $pu = $item['pu'];
-                    $soin = Soins::find($item['id']);
-                    $isUsedForCommission = filter_var(data_get($item, 'is_used_for_commission', $soin?->is_used_for_commission), FILTER_VALIDATE_BOOLEAN);
+                $consultantId = $request->input('consultant_id');
+                $isSpecial = (bool) ($prestation->is_special ?? $request->boolean('is_special'));
+                $context = CommissionContext::fromSpecial($isSpecial);
 
-                    $consultantAmount = 0;
-                    $canCalculate = false;
+                $consultantShare = $isEligibleForCommission
+                    ? (ConsultantPrestationShare::where('consultant_id', $consultantId)
+                        ->where('prestation_type_id', TypePrestation::SOINS->value)
+                        ->where('context', $context->value)
+                        ->where('is_active', true)
+                        ->first()
+                        ?? ConsultantPrestationShare::where('consultant_id', $consultantId)
+                            ->where('prestation_type_id', TypePrestation::SOINS->value)
+                            ->where('context', CommissionContext::STANDARD->value)
+                            ->where('is_active', true)
+                            ->first())
+                    : null;
 
-                    if ($isUsedForCommission && $consultantShare) {
-                        $isCarepriseCharge = (bool) ($prestation->priseCharge);
-                        $isCarepayable_by = (bool) ($prestation->payable_by);
+                $calcType = CommissionCalculationType::tryFrom((string) ($consultantShare?->calculation_type ?? ''))
+                    ?? CommissionCalculationType::FIXED;
 
-                        $applyOnClients = (int) $consultantShare->apply_on_clients === 1;
-                        $applyOnCare = (int) $consultantShare->apply_on_care === 1;
-                        $applyOnAllClients = (int) $consultantShare->apply_on_all_clients === 1;
+                $totalConsultantAmount = 0.0;
+                $globalStatus = CommissionStatus::CANCELLED;
 
-                        if ($applyOnAllClients && !$isCarepriseCharge && !$isCarepayable_by) {
-                            $canCalculate = true;
+                foreach ($request->post('soins', []) as $item) {
+                    $pu = (float) ($item['pu'] ?? 0);
+                    $nbrDays = max(1, (int) ($item['nbr_days'] ?? 1));
+                    $remise = (float) ($item['remise'] ?? 0);
+                    $soin = !empty($item['id']) ? Soins::find($item['id']) : null;
+
+                    $consultantAmount = 0.0;
+                    $status = CommissionStatus::CANCELLED;
+
+                    if ($isEligibleForCommission) {
+                        $isUsedForCommission = filter_var(
+                            data_get($item, 'is_used_for_commission', $soin?->is_used_for_commission),
+                            FILTER_VALIDATE_BOOLEAN
+                        );
+
+                        if ($isUsedForCommission && $consultantShare) {
+                            $baseAmount = round(($pu * $nbrDays) * (1 - min($remise, 100) / 100), 2);
+                            $fixedAmount = $consultantShare->price !== null
+                                ? (float) $consultantShare->price * $nbrDays
+                                : null;
+
+                            $consultantAmount = $calcType->calculate(
+                                $baseAmount,
+                                $fixedAmount,
+                                $consultantShare->share_rate !== null ? (float) $consultantShare->share_rate : null
+                            );
+
+                            $status = CommissionStatus::PENDING;
+                            $globalStatus = CommissionStatus::PENDING;
                         }
-
-                        if ($isCarepriseCharge && $applyOnCare) {
-                            $canCalculate = true;
-                        }
-
-                        if ($isCarepayable_by && $applyOnClients) {
-                            $canCalculate = true;
-                        }
-                    }
-
-                    if ($canCalculate && $consultantShare) {
-                        if (!empty($consultantShare->price) && (float) $consultantShare->price > 0) {
-                            $consultantAmount = (float) $consultantShare->price;
-                        } else {
-                            $consultantAmount = ($pu * (float) ($consultantShare->share_rate ?? 0)) / 100;
-                        }
-                    }
-
-                    if ($isFullCoverage && $isUsedForCommission && $canCalculate) {
-                        $finalStatus = 'available';
-                    } elseif ($isUsedForCommission && $canCalculate) {
-                        $finalStatus = 'pending';
-                    } else {
-                        $finalStatus = 'cancelled';
-                    }
-
-                    if ($finalStatus === 'pending') {
-                        $globalStatus = 'pending';
-                    } elseif ($isFullCoverage && $globalStatus !== 'pending') {
-                        $globalStatus = 'available';
                     }
 
                     $prestation->soins()->attach($item['id'], [
-                        'remise' => $item['remise'],
-                        'nbr_days' => $item['nbr_days'],
+                        'remise' => $item['remise'] ?? 0,
+                        'nbr_days' => $nbrDays,
                         'type_salle' => $item['type_salle'],
                         'honoraire' => $item['honoraire'],
                         'pu' => $pu,
                         'consultant_amount' => $consultantAmount,
-                        'consultant_amount_status' => $finalStatus,
+                        'consultant_amount_status' => $status->value,
                     ]);
+
                     $totalConsultantAmount += $consultantAmount;
                 }
-                $prestation->update([
-                    'consultant_amount' => $totalConsultantAmount,
-                    'consultant_amount_status' => $globalStatus,
-                ]);
+
+                if ($isEligibleForCommission) {
+                    $prestation->update([
+                        'consultant_amount' => round($totalConsultantAmount, 2),
+                        'consultant_amount_status' => $globalStatus->value,
+                    ]);
+                }
                 break;
             case TypePrestation::CONSULTATIONS->value:
                 if ($update) {
                     $prestation->consultations()->detach();
                 }
-                $consultantShare = \App\Models\ConsultantPrestationShare::where('consultant_id', $request->input('consultant_id'))
-                    ->where('prestation_type_id', 2)->where('is_active', true)->first();
-                $totalConsultantAmount = 0;
-                $globalStatus = 'cancelled';
-                $isFullCoverage = $prestation->priseCharge && (float) $prestation->priseCharge->taux_pc === 100.0;
 
-                foreach ($request->post('consultations') as $item) {
-                    $pu = $item['pu'];
+                $hasPriseEnCharge = !empty($prestation->prise_en_charge_id)
+                    || (float) ($prestation->amount_pc ?? 0) > 0;
+                $hasPayableBy = !empty($prestation->payable_by)
+                    || !empty($prestation->convention_id);
+                $isEligibleForCommission = !$hasPriseEnCharge && !$hasPayableBy;
+
+                $consultantId = $request->input('consultant_id');
+                $isSpecial = (bool) ($prestation->is_special ?? $request->boolean('is_special'));
+                $context = CommissionContext::fromSpecial($isSpecial);
+
+                $consultantShare = $isEligibleForCommission
+                    ? (ConsultantPrestationShare::where('consultant_id', $consultantId)
+                        ->where('prestation_type_id', TypePrestation::CONSULTATIONS->value)
+                        ->where('context', $context->value)
+                        ->where('is_active', true)
+                        ->first()
+                        ?? ConsultantPrestationShare::where('consultant_id', $consultantId)
+                            ->where('prestation_type_id', TypePrestation::CONSULTATIONS->value)
+                            ->where('context', CommissionContext::STANDARD->value)
+                            ->where('is_active', true)
+                            ->first())
+                    : null;
+
+                $calcType = CommissionCalculationType::tryFrom((string) ($consultantShare?->calculation_type ?? ''))
+                    ?? CommissionCalculationType::FIXED;
+
+                $totalConsultantAmount = 0.0;
+                $globalStatus = CommissionStatus::CANCELLED;
+
+                foreach ($request->post('consultations', []) as $item) {
+                    $pu = (float) ($item['pu'] ?? 0);
+                    $quantity = max(1, (int) ($item['quantity'] ?? 1));
+                    $remise = (float) ($item['remise'] ?? 0);
                     $consultation = Consultation::find($item['id']);
-                    $isUsedForCommission = filter_var(data_get($item, 'is_used_for_commission', $consultation?->is_used_for_commission), FILTER_VALIDATE_BOOLEAN);
-                    $consultantAmount = 0;
-                    $canCalculate = false;
 
-                    if ($isUsedForCommission && $consultantShare) {
-                        $isCarepriseCharge = (bool) ($prestation->priseCharge);
-                        $isCarepayable_by = (bool) ($prestation->payable_by);
+                    $consultantAmount = 0.0;
+                    $status = CommissionStatus::CANCELLED;
 
-                        $applyOnClients = (int) $consultantShare->apply_on_clients === 1;
-                        $applyOnCare = (int) $consultantShare->apply_on_care === 1;
-                        $applyOnAllClients = (int) $consultantShare->apply_on_all_clients === 1;
+                    if ($isEligibleForCommission) {
+                        $isUsedForCommission = filter_var(
+                            data_get($item, 'is_used_for_commission', $consultation?->is_used_for_commission),
+                            FILTER_VALIDATE_BOOLEAN
+                        );
 
-                        if ($applyOnAllClients && !$isCarepriseCharge && !$isCarepayable_by) {
-                            $canCalculate = true;
+                        if ($isUsedForCommission && $consultantShare) {
+                            $baseAmount = round(($pu * $quantity) * (1 - min($remise, 100) / 100), 2);
+                            $fixedAmount = $consultantShare->price !== null
+                                ? (float) $consultantShare->price * $quantity
+                                : null;
+
+                            $consultantAmount = $calcType->calculate(
+                                $baseAmount,
+                                $fixedAmount,
+                                $consultantShare->share_rate !== null ? (float) $consultantShare->share_rate : null
+                            );
+
+                            $status = CommissionStatus::PENDING;
+                            $globalStatus = CommissionStatus::PENDING;
                         }
-
-                        if ($isCarepriseCharge && $applyOnCare) {
-                            $canCalculate = true;
-                        }
-
-                        if ($isCarepayable_by && $applyOnClients) {
-                            $canCalculate = true;
-                        }
-                    }
-
-                    if ($canCalculate && $consultantShare) {
-                        if (!empty($consultantShare->price) && (float) $consultantShare->price > 0) {
-                            $consultantAmount = (float) $consultantShare->price;
-                        } else {
-                            $consultantAmount = ($pu * (float) ($consultantShare->share_rate ?? 0)) / 100;
-                        }
-                    }
-
-                    if ($isFullCoverage && $isUsedForCommission && $canCalculate) {
-                        $finalStatus = 'available';
-                    } elseif ($isUsedForCommission && $canCalculate) {
-                        $finalStatus = 'pending';
-                    } else {
-                        $finalStatus = 'cancelled';
-                    }
-
-                    if ($finalStatus === 'pending') {
-                        $globalStatus = 'pending';
-                    } elseif ($isFullCoverage && $globalStatus !== 'pending') {
-                        $globalStatus = 'available';
                     }
 
                     $prestation->consultations()->attach($item['id'], [
                         'date_rdv' => $item['date_rdv'],
-                        'remise' => $item['remise'],
-                        'quantity' => $item['quantity'],
-                        'date_rdv_end' => Carbon::createFromTimeString($item['date_rdv'])->addMinutes((int)$prestationDuration),
+                        'remise' => $remise,
+                        'quantity' => $quantity,
+                        'date_rdv_end' => Carbon::createFromTimeString($item['date_rdv'])->addMinutes((int) $prestationDuration),
                         'pu' => $pu,
                         'consultant_amount' => $consultantAmount,
-                        'consultant_amount_status' => $finalStatus,
+                        'consultant_amount_status' => $status->value,
                         'day_of_week' => $item['day_of_week'] ?? null,
                     ]);
-                    $totalConsultantAmount += $consultantAmount;
 
-                    $this->createRdv($prestation, $request->input('consultant_id'), $request->input('client_id'), $item['date_rdv']);
+                    $totalConsultantAmount += $consultantAmount;
+                    $this->createRdv($prestation, $consultantId, $request->input('client_id'), $item['date_rdv']);
                 }
-                $prestation->update([
-                    'consultant_amount' => $totalConsultantAmount,
-                    'consultant_amount_status' => $globalStatus,
-                ]);
+
+                if ($isEligibleForCommission) {
+                    $prestation->update([
+                        'consultant_amount' => round($totalConsultantAmount, 2),
+                        'consultant_amount_status' => $globalStatus->value,
+                    ]);
+                }
                 break;
 
             case TypePrestation::HOSPITALISATION->value:
                 if ($update) {
                     $prestation->hospitalisations()->detach();
                 }
-                $totalConsultantAmount = 0;
 
-                foreach ($request->post('hospitalisations') as $item) {
-                    $pu = $item['pu'];
-                    $consultantAmount = 0;
-                    $consultantShare = \App\Models\ConsultantPrestationShare::where('consultant_id', $request->input('consultant_id'))
-                        ->where('prestation_type_id', 6)->where('is_active', true)->first();
+                $hasPriseEnCharge = !empty($prestation->priseCharge)
+                    || !empty($prestation->prise_en_charge_id)
+                    || (float) ($prestation->amount_pc ?? 0) > 0;
+                $hasPayableBy = !empty($prestation->payable_by)
+                    || !empty($prestation->convention_id);
+                $isEligibleForCommission = !$hasPriseEnCharge && !$hasPayableBy;
 
-                    $isBlocked = $prestation->priseCharge || $prestation->payable_by;
-                    if (!$isBlocked && $consultantShare) {
-                        if (!empty($consultantShare->price) && $consultantShare->price > 0) {
-                            $consultantAmount = $consultantShare->price;
-                        } else {
-                            $consultantAmount = ($pu * ($consultantShare->share_rate ?? 0)) / 100;
-                        }
+                $consultantId = $request->input('consultant_id');
+                $isSpecial = (bool) ($prestation->is_special ?? $request->boolean('is_special'));
+                $context = CommissionContext::fromSpecial($isSpecial);
+
+                $consultantShare = $isEligibleForCommission
+                    ? (ConsultantPrestationShare::where('consultant_id', $consultantId)
+                        ->where('prestation_type_id', TypePrestation::HOSPITALISATION->value)
+                        ->where('context', $context->value)
+                        ->where('is_active', true)
+                        ->first()
+                        ?? ConsultantPrestationShare::where('consultant_id', $consultantId)
+                            ->where('prestation_type_id', TypePrestation::HOSPITALISATION->value)
+                            ->where('context', CommissionContext::STANDARD->value)
+                            ->where('is_active', true)
+                            ->first())
+                    : null;
+
+                $calcType = CommissionCalculationType::tryFrom((string) ($consultantShare?->calculation_type ?? ''))
+                    ?? CommissionCalculationType::FIXED;
+
+                $totalConsultantAmount = 0.0;
+                $globalStatus = CommissionStatus::CANCELLED;
+
+                foreach ($request->post('hospitalisations', []) as $item) {
+                    $pu = (float) ($item['pu'] ?? 0);
+                    $quantity = max(1, (int) ($item['quantity'] ?? 1));
+                    $remise = (float) ($item['remise'] ?? 0);
+
+                    $consultantAmount = 0.0;
+                    $status = CommissionStatus::CANCELLED;
+
+                    if ($isEligibleForCommission && $consultantShare) {
+                        $baseAmount = round(($pu * $quantity) * (1 - min($remise, 100) / 100), 2);
+                        $fixedAmount = $consultantShare->price !== null
+                            ? (float) $consultantShare->price * $quantity
+                            : null;
+
+                        $consultantAmount = $calcType->calculate(
+                            $baseAmount,
+                            $fixedAmount,
+                            $consultantShare->share_rate !== null ? (float) $consultantShare->share_rate : null
+                        );
+
+                        $status = CommissionStatus::PENDING;
+                        $globalStatus = CommissionStatus::PENDING;
                     }
+
                     $prestation->hospitalisations()->attach($item['id'], [
                         'date_rdv' => $item['date_rdv'],
-                        'remise' => $item['remise'],
-                        'quantity' => $item['quantity'],
-                        'date_rdv_end' => Carbon::createFromTimeString($item['date_rdv'])->addMinutes((int)$prestationDuration),
+                        'remise' => $item['remise'] ?? 0,
+                        'quantity' => $quantity,
+                        'date_rdv_end' => Carbon::createFromTimeString($item['date_rdv'])->addMinutes((int) $prestationDuration),
                         'pu' => $pu,
                         'consultant_amount' => $consultantAmount,
-                        'consultant_amount_status' => $isBlocked ? 'cancelled' : 'pending',
+                        'consultant_amount_status' => $status->value,
                     ]);
+
                     $totalConsultantAmount += $consultantAmount;
-                    $this->createRdv($prestation, $request->input('consultant_id'), $request->input('client_id'), $item['date_rdv']);
+                    $this->createRdv($prestation, $consultantId, $request->input('client_id'), $item['date_rdv']);
                 }
-                $prestation->update([
-                    'consultant_amount' => $totalConsultantAmount,
-                    'consultant_amount_status' => $isBlocked ? 'cancelled' : 'pending',
-                ]);
+
+                if ($isEligibleForCommission) {
+                    $prestation->update([
+                        'consultant_amount' => round($totalConsultantAmount, 2),
+                        'consultant_amount_status' => $globalStatus->value,
+                    ]);
+                }
                 break;
             case TypePrestation::LABORATOIR->value:
                 if ($update) {
                     $prestation->examens()->detach();
                 }
-                $consultantShare = \App\Models\ConsultantPrestationShare::where('consultant_id', $request->input('consultant_id'))
-                    ->where('prestation_type_id', 5)->where('is_active', true)->first();
-                $totalConsultantAmount = 0;
-                $globalStatus = 'cancelled';
-                $isFullCoverage = $prestation->priseCharge && (float) $prestation->priseCharge->taux_pc === 100.0;
 
-                foreach ($request->input('examens') as $item) {
-                    $pu = $item['price'];
-                    $b = $item['b'];
-                    if ($prestation->priseCharge && (empty($pu) || $pu == 0)) {
-                        $pu = $b * $prestation->priseCharge->quotation->taux;
-                    }
-                    $examen = Examen::find($item['id']);
-                    $isUsedForCommission = filter_var(
-                        data_get($item, 'is_used_for_commission', $examen?->is_used_for_commission),
-                        FILTER_VALIDATE_BOOLEAN
-                    );
-                    $consultantAmount = 0;
-                    $canCalculate = false;
+                $hasPriseEnCharge = !empty($prestation->priseCharge)
+                    || !empty($prestation->prise_en_charge_id)
+                    || (float) ($prestation->amount_pc ?? 0) > 0;
+                $hasPayableBy = !empty($prestation->payable_by)
+                    || !empty($prestation->convention_id);
+                $isEligibleForCommission = !$hasPriseEnCharge && !$hasPayableBy;
 
-                    if ($isUsedForCommission && $consultantShare) {
-                        $isCarepriseCharge = (bool) ($prestation->priseCharge);
-                        $isCarepayable_by = (bool) ($prestation->payable_by);
+                $consultantId = $request->input('consultant_id');
+                $isSpecial = (bool) ($prestation->is_special ?? $request->boolean('is_special'));
+                $context = CommissionContext::fromSpecial($isSpecial);
 
-                        $applyOnClients = (int) $consultantShare->apply_on_clients === 1;
-                        $applyOnCare = (int) $consultantShare->apply_on_care === 1;
-                        $applyOnAllClients = (int) $consultantShare->apply_on_all_clients === 1;
+                $consultantShare = $isEligibleForCommission
+                    ? (ConsultantPrestationShare::where('consultant_id', $consultantId)
+                        ->where('prestation_type_id', TypePrestation::LABORATOIR->value)
+                        ->where('context', $context->value)
+                        ->where('is_active', true)
+                        ->first()
+                        ?? ConsultantPrestationShare::where('consultant_id', $consultantId)
+                            ->where('prestation_type_id', TypePrestation::LABORATOIR->value)
+                            ->where('context', CommissionContext::STANDARD->value)
+                            ->where('is_active', true)
+                            ->first())
+                    : null;
 
-                        if ($applyOnAllClients && !$isCarepriseCharge && !$isCarepayable_by) {
-                            $canCalculate = true;
-                        }
+                $calcType = CommissionCalculationType::tryFrom((string) ($consultantShare?->calculation_type ?? ''))
+                    ?? CommissionCalculationType::FIXED;
 
-                        if ($isCarepriseCharge && $applyOnCare) {
-                            $canCalculate = true;
-                        }
+                $totalConsultantAmount = 0.0;
+                $globalStatus = CommissionStatus::CANCELLED;
 
-                        if ($isCarepayable_by && $applyOnClients) {
-                            $canCalculate = true;
-                        }
-                    }
+                foreach ($request->input('examens', []) as $item) {
+                    $pu = (float) ($item['price'] ?? 0);
+                    $b = (float) ($item['b'] ?? 0);
+                    $quantity = max(1, (int) ($item['quantity'] ?? 1));
+                    $remise = (float) ($item['remise'] ?? 0);
 
-                    if ($canCalculate && $consultantShare) {
-                        if (!empty($consultantShare->price) && (float) $consultantShare->price > 0) {
-                            $consultantAmount = (float) $consultantShare->price;
-                        } else {
-                            $consultantAmount = ($pu * (float) ($consultantShare->share_rate ?? 0)) / 100;
-                        }
+                    if ($prestation->priseCharge && $pu <= 0) {
+                        $pu = $b * (float) ($prestation->priseCharge->quotation->taux ?? 0);
                     }
 
-                    if ($isFullCoverage && $isUsedForCommission && $canCalculate) {
-                        $finalStatus = 'available';
-                    } elseif ($isUsedForCommission && $canCalculate) {
-                        $finalStatus = 'pending';
-                    } else {
-                        $finalStatus = 'cancelled';
-                    }
+                    $examen = !empty($item['id']) ? Examen::find($item['id']) : null;
 
-                    if ($finalStatus === 'pending') {
-                        $globalStatus = 'pending';
-                    } elseif ($isFullCoverage && $globalStatus !== 'pending') {
-                        $globalStatus = 'available';
+                    $consultantAmount = 0.0;
+                    $status = CommissionStatus::CANCELLED;
+
+                    if ($isEligibleForCommission) {
+                        $isUsedForCommission = filter_var(
+                            data_get($item, 'is_used_for_commission', $examen?->is_used_for_commission),
+                            FILTER_VALIDATE_BOOLEAN
+                        );
+
+                        if ($isUsedForCommission && $consultantShare) {
+                            $baseAmount = round(($pu * $quantity) * (1 - min($remise, 100) / 100), 2);
+                            $fixedAmount = $consultantShare->price !== null
+                                ? (float) $consultantShare->price * $quantity
+                                : null;
+
+                            $consultantAmount = $calcType->calculate(
+                                $baseAmount,
+                                $fixedAmount,
+                                $consultantShare->share_rate !== null ? (float) $consultantShare->share_rate : null
+                            );
+
+                            $status = CommissionStatus::PENDING;
+                            $globalStatus = CommissionStatus::PENDING;
+                        }
                     }
 
                     $prestation->examens()->attach($item['id'], [
-                        'remise' => $item['remise'],
-                        'quantity' => $item['quantity'],
+                        'remise' => $item['remise'] ?? 0,
+                        'quantity' => $quantity,
                         'pu' => $pu,
                         'b' => $b,
                         'consultant_amount' => $consultantAmount,
-                        'consultant_amount_status' => $finalStatus,
+                        'consultant_amount_status' => $status->value,
                     ]);
+
                     $totalConsultantAmount += $consultantAmount;
                 }
-                $prestation->update([
-                    'consultant_amount' => $totalConsultantAmount,
-                    'consultant_amount_status' => $globalStatus,
-                ]);
+
+                if ($isEligibleForCommission) {
+                    $prestation->update([
+                        'consultant_amount' => round($totalConsultantAmount, 2),
+                        'consultant_amount_status' => $globalStatus->value,
+                    ]);
+                }
                 break;
             case TypePrestation::PRODUITS->value:
                 if ($update) {
@@ -3644,6 +3674,19 @@ class PrestationController extends Controller
                 'message' => 'Erreur lors de la réinitialisation de la validation.',
             ], 500);
         }
+    }
+
+
+    /**
+     * @param Request $request
+     * @return JsonResponse
+     *
+     * @permission PrestationController::facture_is_special_patient
+     * @permission_desc Facturer un patient spécial
+     */
+    public function facture_is_special_patient(Request $request)
+    {
+
     }
 
 

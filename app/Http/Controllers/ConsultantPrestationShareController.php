@@ -15,6 +15,8 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\Rule;
+
 /**
  * @permission_category Gestion des prestations
  * @permission_module Gestion des prestations
@@ -51,8 +53,6 @@ class ConsultantPrestationShareController extends Controller
         ]);
     }
 
-
-
     /**
      * @permission ConsultantPrestationShareController::save_commisions_for_consultants
      * @permission_desc Enregistrer les commissions des prestations d'un consultant
@@ -67,81 +67,165 @@ class ConsultantPrestationShareController extends Controller
             'account_id' => 'nullable|exists:payment_accounts,id',
             'apply_on_care' => 'nullable|boolean',
             'apply_on_clients' => 'nullable|boolean',
+            'apply_on_all_clients' => 'nullable|boolean',
 
-            'prestations' => 'required|array',
+            'prestations' => 'required|array|min:1',
             'prestations.*.prestation_type_id' => 'required|exists:type_prestations,id',
-            'prestations.*.calculation_type' => 'required|in:fixed,percentage',
+            'prestations.*.context' => ['nullable', Rule::in(['standard', 'special_patient'])],
+            'prestations.*.enabled' => 'nullable|boolean',
+            'prestations.*.calculation_type' => 'nullable|in:fixed,percentage',
             'prestations.*.price' => 'nullable|numeric|min:0',
             'prestations.*.share_rate' => 'nullable|numeric|min:0|max:100',
+            'prestations.*.center_price' => 'nullable|numeric|min:0',
+            'prestations.*.center_share_rate' => 'nullable|numeric|min:0|max:100',
+            'prestations.*.note' => 'nullable|string|max:255',
         ]);
 
-        $consultantId = $validated['consultant_id'];
+        $consultantId = (int) $validated['consultant_id'];
 
-        $incomingIds = collect($validated['prestations'])
-            ->pluck('prestation_type_id')
-            ->toArray();
+        $seenKeys = [];
+        $activeItems = [];
 
-        ConsultantPrestationShare::where('consultant_id', $consultantId)
-            ->whereNotIn('prestation_type_id', $incomingIds)
-            ->delete();
+        foreach ($validated['prestations'] as $index => $item) {
+            $context = $item['context'] ?? 'standard';
+            $type = $item['calculation_type'] ?? 'fixed';
+            $key = (int) $item['prestation_type_id'] . '|' . $context;
 
-        foreach ($validated['prestations'] as $item) {
-
-            $type = $item['calculation_type'];
-
-            if (!in_array($type, ['fixed', 'percentage'])) {
+            if (in_array($key, $seenKeys, true)) {
                 return response()->json([
                     'success' => false,
-                    'message' => 'Type invalide'
+                    'message' => "Doublon détecté sur la prestation #{$index} pour le contexte '{$context}'.",
+                ], 422);
+            }
+            $seenKeys[] = $key;
+
+            $hasPrice = isset($item['price']) && $item['price'] !== '' && $item['price'] !== null;
+            $hasRate = isset($item['share_rate']) && $item['share_rate'] !== '' && $item['share_rate'] !== null;
+
+            // Si 'enabled' est explicitement envoyé par le front, on l'utilise ;
+            // sinon, on active la carte uniquement si une valeur (prix ou taux) est saisie
+            $isEnabled = array_key_exists('enabled', $item)
+                ? filter_var($item['enabled'], FILTER_VALIDATE_BOOLEAN)
+                : ($type === 'fixed' ? $hasPrice : $hasRate);
+
+            if (!$isEnabled) {
+                continue;
+            }
+
+            if ($type === 'fixed' && !$hasPrice) {
+                return response()->json([
+                    'success' => false,
+                    'message' => "Prix obligatoire pour le mode fixe ({$context}).",
                 ], 422);
             }
 
-            $data = [
-                'consultant_id' => $consultantId,
-                'prestation_type_id' => $item['prestation_type_id'],
+            if ($type === 'percentage' && !$hasRate) {
+                return response()->json([
+                    'success' => false,
+                    'message' => "Taux obligatoire pour le mode pourcentage ({$context}).",
+                ], 422);
+            }
+
+            $activeItems[] = [
+                'prestation_type_id' => (int) $item['prestation_type_id'],
+                'context' => $context,
                 'calculation_type' => $type,
-                'price' => null,
-                'share_rate' => null,
-                'account_id' => $validated['account_id'] ?? null,
-                'apply_on_care' => $validated['apply_on_care'] ?? false,
-                'apply_on_clients' => $validated['apply_on_clients'] ?? false,
-
-                'updated_by' => $auth->id,
+                'price' => $type === 'fixed' ? (float) $item['price'] : null,
+                'share_rate' => $type === 'percentage' ? (float) $item['share_rate'] : null,
+                'center_price' => isset($item['center_price']) && $item['center_price'] !== ''
+                    ? (float) $item['center_price']
+                    : null,
+                'center_share_rate' => isset($item['center_share_rate']) && $item['center_share_rate'] !== ''
+                    ? (float) $item['center_share_rate']
+                    : null,
+                'note' => $context === 'special_patient' ? ($item['note'] ?? null) : null,
             ];
+        }
 
-            // FIXED
-            if ($type === 'fixed') {
+        if (empty($activeItems)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Veuillez renseigner au moins une configuration de commission.',
+            ], 422);
+        }
 
-                if (empty($item['price'])) {
-                    return response()->json([
-                        'success' => false,
-                        'message' => 'Prix obligatoire pour fixed'
-                    ], 422);
+        try {
+            DB::transaction(function () use ($validated, $consultantId, $auth, $activeItems) {
+                $incomingKeys = collect($activeItems)
+                    ->map(fn ($item) => $item['prestation_type_id'] . '|' . $item['context'])
+                    ->unique()
+                    ->values();
+
+                $existingRows = ConsultantPrestationShare::where('consultant_id', $consultantId)->get();
+                foreach ($existingRows as $row) {
+                    $rowContext = $row->context ?: 'standard';
+                    $rowKey = (int) $row->prestation_type_id . '|' . $rowContext;
+
+                    if (!$incomingKeys->contains($rowKey)) {
+                        $row->delete();
+                    }
                 }
 
-                $data['price'] = (float) $item['price'];
-            }
+                foreach ($activeItems as $item) {
+                    $where = [
+                        'consultant_id' => $consultantId,
+                        'prestation_type_id' => $item['prestation_type_id'],
+                        'context' => $item['context'],
+                    ];
 
-            // PERCENTAGE
-            if ($type === 'percentage') {
+                    $existing = ConsultantPrestationShare::withTrashed()
+                        ->where($where)
+                        ->first();
 
-                if (empty($item['share_rate'])) {
-                    return response()->json([
-                        'success' => false,
-                        'message' => 'Taux obligatoire pour percentage'
-                    ], 422);
+                    if ($existing && $existing->trashed()) {
+                        $existing->restore();
+                    }
+
+                    $data = [
+                        'consultant_id' => $consultantId,
+                        'prestation_type_id' => $item['prestation_type_id'],
+                        'context' => $item['context'],
+                        'calculation_type' => $item['calculation_type'],
+                        'price' => $item['price'],
+                        'share_rate' => $item['share_rate'],
+                        'center_price' => $item['center_price'],
+                        'center_share_rate' => $item['center_share_rate'],
+                        'note' => $item['note'],
+                        'account_id' => $validated['account_id'] ?? null,
+                        'apply_on_care' => (bool) ($validated['apply_on_care'] ?? false),
+                        'apply_on_clients' => (bool) ($validated['apply_on_clients'] ?? false),
+                        'apply_on_all_clients' => (bool) ($validated['apply_on_all_clients'] ?? false),
+                        'is_active' => true,
+                        'updated_by' => $auth?->id,
+                    ];
+
+                    if (!$existing) {
+                        $data['created_by'] = $auth?->id;
+                    }
+
+                    ConsultantPrestationShare::updateOrCreate($where, $data);
                 }
+            });
+        } catch (\Illuminate\Http\Exceptions\HttpResponseException $e) {
+            throw $e;
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            throw $e;
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::error('Erreur lors de save_commisions_for_consultants', [
+                'consultant_id' => $consultantId,
+                'user_id' => $auth?->id,
+                'exception_class' => get_class($e),
+                'message' => $e->getMessage(),
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
+                'active_items' => $activeItems,
+                'trace' => $e->getTraceAsString(),
+            ]);
 
-                $data['share_rate'] = (float) $item['share_rate'];
-            }
-
-            ConsultantPrestationShare::updateOrCreate(
-                [
-                    'consultant_id' => $consultantId,
-                    'prestation_type_id' => $item['prestation_type_id'],
-                ],
-                $data
-            );
+            return response()->json([
+                'success' => false,
+                'message' => "Erreur lors de l'enregistrement des commissions : " . ($e->getMessage() ?: get_class($e)),
+            ], 500);
         }
 
         return response()->json([
@@ -194,7 +278,9 @@ class ConsultantPrestationShareController extends Controller
             'hospitalisations',
             'products',
             'examens',
-            'prestationables'
+            'prestationables',
+            'createdBy',
+            'updatedBy'
         ])
             ->where('centre_id', $centreId)
             ->where('consultant_amount_status', 'available')
@@ -235,7 +321,6 @@ class ConsultantPrestationShareController extends Controller
             'total_consultant_amount' => $totalConsultantAmount,
         ]);
     }
-
 
     /**
      * @permission ConsultantPrestationShareController::store_paiement_consultant

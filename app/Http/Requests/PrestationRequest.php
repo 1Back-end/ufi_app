@@ -28,6 +28,25 @@ class PrestationRequest extends FormRequest
     {
         return [
             'type' => ['required', new Enum(TypePrestation::class)],
+            'is_special' => [
+                'nullable',
+                'boolean',
+                function ($attribute, $value, $fail) {
+                    if (!$this->boolean('is_special') || !$this->input('consultant_id') || !$this->input('type')) {
+                        return;
+                    }
+
+                    $exists = \App\Models\ConsultantPrestationShare::where('consultant_id', $this->input('consultant_id'))
+                        ->where('prestation_type_id', $this->input('type'))
+                        ->where('context', 'special_patient')
+                        ->where('is_active', true)
+                        ->exists();
+
+                    if (!$exists) {
+                        $fail(__("Le médecin n'a pas de configuration patient spécial active pour cette prestation."));
+                    }
+                },
+            ],
             'type_visite' => [
                 'nullable',
                 new Enum(TypeVisitePrestation::class),
@@ -142,6 +161,7 @@ class PrestationRequest extends FormRequest
     public function messages(): array
     {
         return [
+            'is_special.boolean' => __("Le champ prestation spéciale doit être un booléen."),
             'actes.*.date_rdv.required' => __("La date de rendez-vous est requise !"),
             'soins.*.date_rdv.required' => __("La date de rendez-vous est requise !"),
             'consultations.*.date_rdv.required' => __("La date de rendez-vous est requise !"),

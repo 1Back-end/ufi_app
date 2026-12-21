@@ -34,7 +34,11 @@ class TransfertFondsTampon extends Model
         'transfer_date',
         'transferred_by',
         'is_retransferred',
-        'amount_account'
+        'amount_account',
+        'cancelled',
+        'cancelled_at',
+        'cancellation_reason',
+        'cancelled_by'
 
     ];
 
@@ -112,6 +116,10 @@ class TransfertFondsTampon extends Model
     public function transfered()
     {
         return $this->belongsTo(User::class, 'transfer_by');
+    }
+    public function cancelled()
+    {
+        return $this->belongsTo(User::class, 'cancelled_by');
     }
     //
 }

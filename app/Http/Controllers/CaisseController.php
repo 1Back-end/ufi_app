@@ -1093,10 +1093,14 @@ class CaisseController extends Controller
         }
 
         $validated = $request->validate([
-            'caisse_reception_id' => ['required', 'integer'],
-            'montant' => ['required', 'integer', 'min:1'],
-            'include_account' => ['nullable', 'boolean'],
+            'password' => ['required', 'string'],
         ]);
+
+        if (!Hash::check($validated['password'], $auth->password)) {
+            return response()->json([
+                'message' => 'Mot de passe incorrect.'
+            ], 401);
+        }
 
         $session = SessionCaisse::where('user_id', $auth->id)
             ->where('centre_id', $centreId)
@@ -1110,49 +1114,32 @@ class CaisseController extends Controller
             ], 403);
         }
 
-        $caisseReception = Caisse::where('id', $validated['caisse_reception_id'])
+        $caisseReception = Caisse::where('centre_id', $centreId)
+            ->where('is_primary', true)
             ->where('is_active', true)
-            ->where('centre_id', $centreId)
             ->first();
 
         if (!$caisseReception) {
             return response()->json([
-                'message' => 'Caisse de réception invalide pour ce centre.'
+                'message' => 'Aucune caisse principale active configurée pour ce centre.'
             ], 404);
         }
 
+        if ((int) $session->caisse_id === (int) $caisseReception->id) {
+            return response()->json([
+                'message' => 'La session ouverte correspond déjà à la caisse principale du centre.'
+            ], 400);
+        }
+
         $caisseDepart = Caisse::findOrFail($session->caisse_id);
-        $useAccount = $request->boolean('include_account');
 
         $cash = (int) ($session->current_sold ?? 0);
         $account = (int) ($session->amount_account ?? 0);
-
-        if (!$useAccount) {
-            if ((int) $validated['montant'] !== $cash) {
-                return response()->json([
-                    'message' => "Vous devez transférer exactement {$cash} FCFA."
-                ], 400);
-            }
-
-            $montantTotalTransfert = $cash;
-            $accountToSend = 0;
-        } else {
-            $expected = $cash + $account;
-
-            if ((int) $validated['montant'] !== $expected) {
-                return response()->json([
-                    'message' => "Vous devez transférer exactement {$expected} FCFA (solde du jour + acomptes / factures antérieures)."
-                ], 400);
-            }
-
-            $montantTotalTransfert = $expected;
-            $accountToSend = $account;
-        }
-
         $totalSession = $cash + $account;
-        if ($montantTotalTransfert > $totalSession) {
+
+        if ($totalSession <= 0) {
             return response()->json([
-                'message' => 'Solde insuffisant dans la caisse.'
+                'message' => 'Aucun montant à transférer dans cette session.'
             ], 400);
         }
 
@@ -1161,8 +1148,8 @@ class CaisseController extends Controller
             $transfert = TransfertFondsTampon::create([
                 'caisse_depart_id' => $session->caisse_id,
                 'caisse_reception_id' => $caisseReception->id,
-                'montant_send' => $montantTotalTransfert,
-                'amount_account' => $accountToSend,
+                'montant_send' => $totalSession,
+                'amount_account' => $account,
                 'status' => 'pending',
                 'type' => 'debit',
                 'send_by' => $auth->id,
@@ -1198,7 +1185,7 @@ class CaisseController extends Controller
         return response()->json([
             'message' => 'Transfert initié avec succès. La session est clôturée.',
             'transfert' => $transfert,
-            'montant_total' => $montantTotalTransfert
+            'montant_total' => $totalSession
         ], 201);
     }
 
@@ -1456,7 +1443,7 @@ class CaisseController extends Controller
 
             foreach ($transferts as $transfert) {
                 $transfert->update([
-                    'status'       => 'cancelled',
+                    'status'       => 'rejected',
                     'reason'       => $request->reason,
                     'rejected_by'  => $auth->id,
                     'rejected_at'  => now(),
@@ -1484,6 +1471,102 @@ class CaisseController extends Controller
                 'status' => 'error',
                 'message' => $e->getMessage()
             ], 500);
+        }
+    }
+
+    /**
+     * @return JsonResponse
+     *
+     * @permission CaisseController::cancelTransfer
+     * @permission_desc Annuler des transferts de caisses
+     */
+    public function cancelTransfer(Request $request)
+    {
+        $auth = auth()->user();
+
+        $validated = $request->validate([
+            'reason' => ['required', 'string', 'max:255'],
+            'ids' => ['required', 'array', 'min:1'],
+            'ids.*' => ['integer', 'exists:transfert_fonds_tampons,id'],
+        ]);
+
+        DB::beginTransaction();
+
+        try {
+            $transferts = TransfertFondsTampon::whereIn('id', $validated['ids'])
+                ->where('status', 'pending')
+                ->where('cancelled', false)
+                ->lockForUpdate()
+                ->get();
+
+            if ($transferts->count() !== count($validated['ids'])) {
+                throw new \Exception("Certains transferts sont introuvables, déjà annulés ou ne sont plus en attente.");
+            }
+
+            $results = [];
+
+            foreach ($transferts as $transfert) {
+                $transfert->update([
+                    'status'              => 'cancelled',
+                    'cancelled'           => true,
+                    'cancelled_at'        => now(),
+                    'cancelled_by'        => $auth->id,
+                    'cancellation_reason' => $validated['reason'],
+                    'updated_by'          => $auth->id,
+                ]);
+
+                if ($transfert->session_id) {
+                    $session = SessionCaisse::where('id', $transfert->session_id)
+                        ->lockForUpdate()
+                        ->first();
+
+                    if ($session) {
+                        $montantTotal = (int) ($transfert->montant_send ?? 0);
+                        $accountAmount = (int) ($transfert->amount_account ?? 0);
+                        $cashAmount = max(0, $montantTotal - $accountAmount);
+
+                        $session->update([
+                            'etat'           => SessionCaisseStatus::OUVERTE->value,
+                            'fermeture_ts'   => null,
+                            'current_sold'   => (int) ($session->current_sold ?? 0) + $cashAmount,
+                            'amount_account' => (int) ($session->amount_account ?? 0) + $accountAmount,
+                            'solde'          => (int) ($session->solde ?? 0) + $cashAmount,
+                            'fonds_fermeture'          => 0,
+                            'fonds_fermeture_exactly'          => 0,
+                            'updated_by'     => $auth->id,
+                        ]);
+                    }
+                }
+
+                if ($transfert->caisse_depart_id) {
+                    Caisse::where('id', $transfert->caisse_depart_id)
+                        ->lockForUpdate()
+                        ->update([
+                            'position' => 'open',
+                        ]);
+                }
+
+                $results[] = [
+                    'id'     => $transfert->id,
+                    'code'   => $transfert->code,
+                    'status' => 'cancelled',
+                ];
+            }
+
+            DB::commit();
+
+            return response()->json([
+                'message' => count($transferts) . " transfert(s) annulé(s) avec succès.",
+                'results' => $results,
+            ]);
+
+        } catch (\Throwable $e) {
+            DB::rollBack();
+
+            return response()->json([
+                'status'  => 'error',
+                'message' => $e->getMessage(),
+            ], 400);
         }
     }
 
