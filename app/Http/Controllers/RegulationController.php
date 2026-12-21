@@ -559,7 +559,6 @@ class RegulationController extends Controller
                 $facture = Facture::find($factureData['id'] ?? null);
 
                 if (!$facture) {
-                    \Log::warning('Facture introuvable ou ID manquant: ' . json_encode($factureData));
                     continue;
                 }
 
@@ -636,21 +635,6 @@ class RegulationController extends Controller
 
         $previousAmountPc = $facture->previous_amount_pc ?? $facture->amount_pc;
 
-        \Log::info('applySpecialRegulationToFacture - calcul règlement', [
-            'facture_id' => $facture->id,
-            'facture_code' => $facture->code ?? null,
-            'is_assurance' => $isAssurance,
-            'is_client' => $isClient,
-            'is_client_associ' => $isClientAssoci,
-            'total_paye_facture' => $totalPayeFacture,
-            'montant_attendu' => $montantAttendu,
-            'amount_contested' => $amountContested,
-            'is_different_from_expected' => $isDifferentFromExpected,
-            'is_fully_paid' => $isFullyPaid,
-            'contentieux' => $isDifferentFromExpected || $amountContested > 0,
-            'regulated_value' => $regulatedValue,
-            'previous_amount_pc' => $previousAmountPc,
-        ]);
 
         $facture->update([
             'special_regulation_id' => $specialRegulationId ?? $facture->special_regulation_id,

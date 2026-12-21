@@ -3677,6 +3677,19 @@ class PrestationController extends Controller
     }
 
 
+    /**
+     * @param Request $request
+     * @return JsonResponse
+     *
+     * @permission PrestationController::facture_is_special_patient
+     * @permission_desc Facturer un patient spécial
+     */
+    public function facture_is_special_patient(Request $request)
+    {
+
+    }
+
+
 
 
 
