@@ -102,8 +102,6 @@ class ConsultantPrestationShareController extends Controller
             $hasPrice = isset($item['price']) && $item['price'] !== '' && $item['price'] !== null;
             $hasRate = isset($item['share_rate']) && $item['share_rate'] !== '' && $item['share_rate'] !== null;
 
-            // Si 'enabled' est explicitement envoyé par le front, on l'utilise ;
-            // sinon, on active la carte uniquement si une valeur (prix ou taux) est saisie
             $isEnabled = array_key_exists('enabled', $item)
                 ? filter_var($item['enabled'], FILTER_VALIDATE_BOOLEAN)
                 : ($type === 'fixed' ? $hasPrice : $hasRate);
@@ -355,12 +353,6 @@ class ConsultantPrestationShareController extends Controller
             $consultantShare = ConsultantPrestationShare::where('consultant_id', $request->consultant_id)->first();
             $accountId = $consultantShare?->account_id;
 
-            if (!$accountId) {
-                return response()->json([
-                    'message' => 'Aucun compte de paiement configuré pour ce consultant.'
-                ], 422);
-            }
-
             $sessionCaisse = SessionCaisse::where('user_id', $auth->id)->where('centre_id', $centreId)->whereNull('fermeture_ts')->where('etat', 'OUVERTE')
                 ->first();
 
@@ -468,14 +460,7 @@ class ConsultantPrestationShareController extends Controller
 
             $consultantShare = ConsultantPrestationShare::where('consultant_id', $request->consultant_id)->first();
             $accountId = $consultantShare?->account_id;
-
-            if (!$accountId) {
-                return response()->json([
-                    'message' => 'Aucun compte de paiement configuré pour ce consultant.'
-                ], 422);
-            }
-
-
+            
             $caisse = Caisse::where('centre_id', $centreId)
                 ->where('type_caisse', 'consolidation_caisse')
                 ->first();
