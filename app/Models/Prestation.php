@@ -72,7 +72,10 @@ class Prestation extends Model
         'is_adjustable',
         'recommendated_by_me',
         'caisse_id',
-        'is_special'
+        'is_special',
+        'reason_or_cancel',
+        'cancelled_at',
+        'cancelled_by'
     ];
 
     protected function casts(): array
@@ -646,5 +649,9 @@ class Prestation extends Model
     public function recommendated_by_me(): BelongsTo
     {
         return $this->belongsTo(User::class, 'recommendated_by_me');
+    }
+    public function cancelled()
+    {
+        return $this->belongsTo(User::class, 'cancelled_by');
     }
 }

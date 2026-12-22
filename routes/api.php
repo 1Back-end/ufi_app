@@ -248,7 +248,10 @@ Route::middleware(['activity'])->group(function () {
         Route::get('delivered_today', [PrestationController::class, 'indexDeliveredToday']);
         Route::get('delivered_examens_stats', [PrestationController::class, 'get_delivered_examens_by_date']);
         Route::post('/update_status_examen_for_prestations', [PrestationController::class, 'updateStatusExamen']);
+        Route::post('prestations/{prestation}/cancel', [PrestationController::class, 'cancel']);
+        Route::get('prestations_cancel', [PrestationController::class, 'cancel_prestation']);
         Route::apiResource('prestations', PrestationController::class)->except(['update']);
+
 
 
 
@@ -474,6 +477,16 @@ Route::middleware(['activity'])->group(function () {
         Route::get('/dashboard/consultants/payments_stats', [DashboardController::class, 'get_paid_consultant_payments']);
         Route::get('/dashboard/insurance_recoveries', [DashboardController::class, 'getInsuranceRecoveriesKpi']);
         Route::get('/dashboard/kpi/system-activity', [DashboardController::class, 'systemActivityKpi']);
+        Route::get('/dashboard/get_prestations_canceled', [DashboardController::class, 'get_prestations_canceled']);
+        Route::get('/dashboard/clients_stats', [DashboardController::class, 'getClientsStats']);
+        Route::get('/dashboard/prestations_stats', [DashboardController::class, 'getPrestationsStats']);
+        Route::get('/dashboard/rendez_vous_stats', [DashboardController::class, 'getRendezVousStats']);
+        Route::get('/dashboard/transferts_valides_stats', [DashboardController::class, 'getTransfertsValidesStats']);
+        Route::get('/dashboard/transferts_tampon_repartition_stats', [DashboardController::class, 'getTransfertsTamponRepartitionStats']);
+        Route::get('/dashboard/prestations_cancellation_stats', [DashboardController::class, 'getPrestationsAnnuleesStats']);
+        Route::get('/dashboard/solde_journalier_stats', [DashboardController::class, 'getSoldeJournalierStats']);
+        Route::get('/dashboard/encaissements_curve_stats', [DashboardController::class, 'getEncaissementsCurveStats']);
+        Route::get('/dashboard/encaissements_by_method_stats', [DashboardController::class, 'getEncaissementsByMethodStats']);
 
 
 
@@ -693,7 +706,9 @@ Route::middleware(['activity'])->group(function () {
 
 
         Route::get('rapports/factures_reglees', [PrestationController::class, 'get_facture_paid_by_day']);
-        Route::get('rapports/factures_reglees', [PrestationController::class, 'get_facture_paid_by_day']);
+        Route::get('rapports/get_facture_by_users', [PrestationController::class, 'get_facture_by_users']);
+        Route::get('rapports/get_facture_by_patient', [PrestationController::class, 'get_facture_by_patient']);
+        Route::get('rapports/get_facture_by_visit_type', [PrestationController::class, 'get_facture_by_visit_type']);
 
         Route::post('/upload-data', UploadExistingDataController::class);
 

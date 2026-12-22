@@ -460,7 +460,7 @@ class ConsultantPrestationShareController extends Controller
 
             $consultantShare = ConsultantPrestationShare::where('consultant_id', $request->consultant_id)->first();
             $accountId = $consultantShare?->account_id;
-            
+
             $caisse = Caisse::where('centre_id', $centreId)
                 ->where('type_caisse', 'consolidation_caisse')
                 ->first();
