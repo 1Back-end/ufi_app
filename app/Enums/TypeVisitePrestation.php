@@ -16,6 +16,10 @@ enum TypeVisitePrestation: string
             self::EMBAUCHE->value => 'Visite d\'embauche',
         ];
     }
+    public static function values(): array
+    {
+        return array_column(self::cases(), 'value');
+    }
 
     public static function label($value): string
     {
@@ -23,7 +27,7 @@ enum TypeVisitePrestation: string
             self::MEDICALE->value => 'Visite médicale',
             self::SYSTEMATIQUE->value => 'Visite systématique',
             self::EMBAUCHE->value => 'Visite d\'embauche',
-            default => 'Campagnes',
+            default => 'Tous les cadres de prestations',
         };
     }
 }

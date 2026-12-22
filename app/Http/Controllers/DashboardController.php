@@ -3,18 +3,27 @@
 namespace App\Http\Controllers;
 
 use App\Enums\StateFacture;
+use App\Enums\TransfertFondsTamponStatus;
 use App\Enums\TypePrestation;
 use App\Models\ActivityLogSystem;
+use App\Models\Client;
 use App\Models\ConsultantPaymentPrestation;
 use App\Models\Facture;
 use App\Models\Prestation;
+use App\Models\PrestationCancellationCount;
 use App\Models\Regulation;
+use App\Models\RendezVous;
+use App\Models\SessionCaisse;
+use App\Models\TransfertFonds;
+use App\Models\TransfertFondsTampon;
 use App\Models\User;
+use Carbon\CarbonPeriod;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Symfony\Component\HttpFoundation\Response;
 /**
  * @permission_category Gestion du tableau de bord d'activité
@@ -741,6 +750,514 @@ class DashboardController extends Controller
                 ])
                 ->latest('created_at')
                 ->get(),
+        ]);
+    }
+
+    /**
+     * @param Request $request
+     * @return JsonResponse
+     *
+     * @permission DashboardController::get_prestations_canceled
+     * @permission_desc Suivi et statistiques sur les prestations annulées
+     */
+    public function get_prestations_canceled(Request $request)
+    {
+        $startDate = $request->filled('start_date')
+            ? Carbon::parse($request->input('start_date'))->startOfDay()
+            : Carbon::today()->startOfDay();
+
+        $endDate = $request->filled('end_date')
+            ? Carbon::parse($request->input('end_date'))->endOfDay()
+            : Carbon::today()->endOfDay();
+
+        $centreId = $request->header('centre') ?? $request->input('centre_id');
+
+        $query = PrestationCancellationCount::with([
+            'user:id,nom_utilisateur,email',
+            'centre:id,name',
+            'creator:id,nom_utilisateur',
+            'updater:id,nom_utilisateur',
+        ])
+            ->when($centreId, function ($q) use ($centreId) {
+                $q->where('centre_id', $centreId);
+            })
+            ->where(function ($q) use ($startDate, $endDate) {
+                $q->whereBetween('last_cancelled_at', [$startDate, $endDate])
+                    ->orWhere(function ($sub) use ($startDate, $endDate) {
+                        $sub->whereNull('last_cancelled_at')
+                            ->whereBetween('updated_at', [$startDate, $endDate]);
+                    });
+            })
+            ->orderByDesc('last_cancelled_at');
+
+        $items = $query->get();
+
+        return response()->json([
+            'period' => [
+                'start_date' => $startDate->toDateTimeString(),
+                'end_date'   => $endDate->toDateTimeString(),
+            ],
+            'total_cancellations' => (int) $items->sum('cancel_count'),
+            'data'                => $items,
+        ]);
+    }
+
+    /**
+     * @param Request $request
+     * @return JsonResponse
+     *
+     * @permission DashboardController::getClientsStats
+     * @permission_desc Suivi et évolution des patients
+     */
+    public function getClientsStats(Request $request)
+    {
+
+        $now = Carbon::now();
+        $currentMonthStart = $now->copy()->startOfMonth();
+        $previousMonthStart = $now->copy()->subMonthNoOverflow()->startOfMonth();
+        $previousMonthEnd = $now->copy()->subMonthNoOverflow()->endOfMonth();
+
+        $baseQuery = Client::query();
+
+        $totalClients = (clone $baseQuery)->count();
+
+        $currentMonthCount = (clone $baseQuery)
+            ->whereBetween('created_at', [$currentMonthStart, $now])
+            ->count();
+
+        $previousMonthCount = (clone $baseQuery)
+            ->whereBetween('created_at', [$previousMonthStart, $previousMonthEnd])
+            ->count();
+
+        if ($previousMonthCount > 0) {
+            $growthPercent = round((($currentMonthCount - $previousMonthCount) / $previousMonthCount) * 100, 1);
+        } else {
+            $growthPercent = $currentMonthCount > 0 ? 100 : 0;
+        }
+
+        return response()->json([
+            'success'        => true,
+            'total'          => $totalClients,
+            'current_month'  => $currentMonthCount,
+            'previous_month' => $previousMonthCount,
+            'growth_percent' => $growthPercent,
+        ]);
+    }
+
+    /**
+     * @param Request $request
+     * @return JsonResponse
+     *
+     * @permission DashboardController::getPrestationsStats
+     * @permission_desc Suivi et évolution des prestations
+     */
+    public function getPrestationsStats(Request $request)
+    {
+        $centreId = $request->header('centre') ?? $request->input('centre_id');
+
+        $now = Carbon::now();
+        $currentMonthStart = $now->copy()->startOfMonth();
+        $previousMonthStart = $now->copy()->subMonthNoOverflow()->startOfMonth();
+        $previousMonthEnd = $now->copy()->subMonthNoOverflow()->endOfMonth();
+
+        $baseQuery = Prestation::query()
+            ->whereNull('cancelled_at')
+            ->where(function ($q) {
+                $q->whereNull('regulated')
+                    ->orWhere('regulated', '!=', 3);
+            })
+            ->when($centreId && Schema::hasColumn('prestations', 'centre_id'), function ($q) use ($centreId) {
+                $q->where('centre_id', $centreId);
+            });
+
+        $totalPrestations = (clone $baseQuery)->count();
+
+        $currentMonthCount = (clone $baseQuery)
+            ->whereBetween('created_at', [$currentMonthStart, $now])
+            ->count();
+
+        $previousMonthCount = (clone $baseQuery)
+            ->whereBetween('created_at', [$previousMonthStart, $previousMonthEnd])
+            ->count();
+
+        if ($previousMonthCount > 0) {
+            $growthPercent = round((($currentMonthCount - $previousMonthCount) / $previousMonthCount) * 100, 1);
+        } else {
+            $growthPercent = $currentMonthCount > 0 ? 100 : 0;
+        }
+
+        return response()->json([
+            'success'        => true,
+            'total'          => $totalPrestations,
+            'current_month'  => $currentMonthCount,
+            'previous_month' => $previousMonthCount,
+            'growth_percent' => $growthPercent,
+        ]);
+    }
+
+    /**
+     * @param Request $request
+     * @return JsonResponse
+     *
+     * @permission DashboardController::getRendezVousStats
+     * @permission_desc Suivi et évolution des rendez vous
+     */
+    public function getRendezVousStats(Request $request)
+    {
+        $centreId = $request->header('centre') ?? $request->input('centre_id');
+
+        $now = Carbon::now();
+        $currentMonthStart = $now->copy()->startOfMonth();
+        $previousMonthStart = $now->copy()->subMonthNoOverflow()->startOfMonth();
+        $previousMonthEnd = $now->copy()->subMonthNoOverflow()->endOfMonth();
+
+        $baseQuery = RendezVous::query()
+            ->when($centreId && Schema::hasColumn('appointments', 'centre_id'), function ($q) use ($centreId) {
+                $q->where('centre_id', $centreId);
+            });
+
+        $totalRendezVous = (clone $baseQuery)->count();
+
+        $currentMonthCount = (clone $baseQuery)
+            ->where(function ($q) use ($currentMonthStart, $now) {
+                $q->whereBetween('appointment_date', [$currentMonthStart->toDateString(), $now->toDateString()])
+                    ->orWhere(function ($sub) use ($currentMonthStart, $now) {
+                        $sub->whereNull('appointment_date')
+                            ->whereBetween('created_at', [$currentMonthStart, $now]);
+                    });
+            })
+            ->count();
+
+        $previousMonthCount = (clone $baseQuery)
+            ->where(function ($q) use ($previousMonthStart, $previousMonthEnd) {
+                $q->whereBetween('appointment_date', [$previousMonthStart->toDateString(), $previousMonthEnd->toDateString()])
+                    ->orWhere(function ($sub) use ($previousMonthStart, $previousMonthEnd) {
+                        $sub->whereNull('appointment_date')
+                            ->whereBetween('created_at', [$previousMonthStart, $previousMonthEnd]);
+                    });
+            })
+            ->count();
+
+        if ($previousMonthCount > 0) {
+            $growthPercent = round((($currentMonthCount - $previousMonthCount) / $previousMonthCount) * 100, 1);
+        } else {
+            $growthPercent = $currentMonthCount > 0 ? 100 : 0;
+        }
+
+        return response()->json([
+            'success'        => true,
+            'total'          => $totalRendezVous,
+            'current_month'  => $currentMonthCount,
+            'previous_month' => $previousMonthCount,
+            'growth_percent' => $growthPercent,
+        ]);
+    }
+
+    /**
+     * @param Request $request
+     * @return JsonResponse
+     *
+     * @permission DashboardController::getTransfertsValidesStats
+     * @permission_desc Suivi et évolution des transferts de caisses validés
+     */
+    public function getTransfertsValidesStats(Request $request)
+    {
+        $now = Carbon::now();
+        $currentMonthStart = $now->copy()->startOfMonth();
+        $previousMonthStart = $now->copy()->subMonthNoOverflow()->startOfMonth();
+        $previousMonthEnd = $now->copy()->subMonthNoOverflow()->endOfMonth();
+
+        $baseQuery = TransfertFonds::query()
+            ->whereNotNull('validated_by')
+            ->whereNull('rejected_at');
+
+        $currentCount = (clone $baseQuery)
+            ->whereBetween('created_at', [$currentMonthStart, $now])
+            ->count();
+
+        $previousCount = (clone $baseQuery)
+            ->whereBetween('created_at', [$previousMonthStart, $previousMonthEnd])
+            ->count();
+
+        if ($previousCount > 0) {
+            $growthPercent = round((($currentCount - $previousCount) / $previousCount) * 100, 1);
+        } else {
+            $growthPercent = $currentCount > 0 ? 100.0 : 0.0;
+        }
+
+        return response()->json([
+            'success'        => true,
+            'current_count'  => $currentCount,
+            'previous_count' => $previousCount,
+            'growth_percent' => $growthPercent,
+        ]);
+    }
+
+    /**
+     * @param Request $request
+     * @return JsonResponse
+     *
+     * @permission DashboardController::getTransfertsValidesStats
+     * @permission_desc Suivi et évolution des transferts de caisses tampons
+     */
+    public function getTransfertsTamponRepartitionStats(Request $request)
+    {
+        $rows = TransfertFondsTampon::query()
+            ->selectRaw('status, COUNT(*) as total')
+            ->groupBy('status')
+            ->pluck('total', 'status');
+
+        $totalGlobal = (int) $rows->sum();
+
+        $items = collect(TransfertFondsTamponStatus::cases())->map(function (TransfertFondsTamponStatus $status) use ($rows, $totalGlobal) {
+            $count = (int) ($rows[$status->value] ?? 0);
+            $percentage = $totalGlobal > 0 ? round(($count / $totalGlobal) * 100, 1) : 0.0;
+
+            return [
+                'status'     => $status->value,
+                'label'      => $status->label(),
+                'color'      => $status->color(),
+                'count'      => $count,
+                'percentage' => $percentage,
+            ];
+        })->values();
+
+        return response()->json([
+            'success' => true,
+            'total'   => $totalGlobal,
+            'items'   => $items,
+        ]);
+    }
+
+    /**
+     * @param Request $request
+     * @return JsonResponse
+     *
+     * @permission DashboardController::getPrestationsCancellationStats
+     * @permission_desc Suivi et évolution des prestations annulées
+     */
+    public function getPrestationsAnnuleesStats(Request $request)
+    {
+        $now = Carbon::now();
+        $currentMonthStart = $now->copy()->startOfMonth();
+        $previousMonthStart = $now->copy()->subMonthNoOverflow()->startOfMonth();
+        $previousMonthEnd = $now->copy()->subMonthNoOverflow()->endOfMonth();
+
+        $baseQuery = Prestation::query()
+            ->where('regulated', 3);
+
+        $currentCount = (clone $baseQuery)
+            ->whereBetween('created_at', [$currentMonthStart, $now])
+            ->count();
+
+        $previousCount = (clone $baseQuery)
+            ->whereBetween('created_at', [$previousMonthStart, $previousMonthEnd])
+            ->count();
+
+        if ($previousCount > 0) {
+            $growthPercent = round((($currentCount - $previousCount) / $previousCount) * 100, 1);
+        } else {
+            $growthPercent = $currentCount > 0 ? 100.0 : 0.0;
+        }
+
+        return response()->json([
+            'success'        => true,
+            'current_count'  => $currentCount,
+            'previous_count' => $previousCount,
+            'growth_percent' => $growthPercent,
+        ]);
+    }
+
+    /**
+     * @param Request $request
+     * @return JsonResponse
+     *
+     * @permission DashboardController::getSoldeJournalierStats
+     * @permission_desc Suivi et évolution du solde journalier de caisse
+     */
+    public function getSoldeJournalierStats(Request $request)
+    {
+        $now = Carbon::now();
+        $todayStart = $now->copy()->startOfDay();
+        $yesterdayStart = $now->copy()->subDay()->startOfDay();
+        $yesterdayEnd = $now->copy()->subDay()->endOfDay();
+
+        $openQuery = SessionCaisse::query()
+            ->whereNull('fermeture_ts');
+
+        $currentBalance = (float) (clone $openQuery)
+            ->whereBetween('ouverture_ts', [$todayStart, $now])
+            ->selectRaw('COALESCE(SUM(COALESCE(solde, 0) + COALESCE(amount_account, 0)), 0) as total')
+            ->value('total');
+
+        $previousBalance = (float) (clone $openQuery)
+            ->whereBetween('ouverture_ts', [$yesterdayStart, $yesterdayEnd])
+            ->selectRaw('COALESCE(SUM(COALESCE(solde, 0) + COALESCE(amount_account, 0)), 0) as total')
+            ->value('total');
+
+        $openSessionsCount = (clone $openQuery)
+            ->whereBetween('ouverture_ts', [$todayStart, $now])
+            ->count();
+
+        if ($previousBalance != 0.0) {
+            $growthPercent = round((($currentBalance - $previousBalance) / abs($previousBalance)) * 100, 1);
+        } else {
+            $growthPercent = $currentBalance > 0 ? 100.0 : ($currentBalance < 0 ? -100.0 : 0.0);
+        }
+
+        return response()->json([
+            'success'             => true,
+            'current_balance'     => round($currentBalance, 2),
+            'previous_balance'    => round($previousBalance, 2),
+            'open_sessions_count' => $openSessionsCount,
+            'growth_percent'      => $growthPercent,
+        ]);
+    }
+
+    /**
+     * @param Request $request
+     * @return JsonResponse
+     *
+     * @permission DashboardController::getEncaissementsCurveStats
+     * @permission_desc Suivi et évolution des encaissements
+     */
+    public function getEncaissementsCurveStats(Request $request)
+    {
+        $granularity = $request->get('granularity', 'day');
+        $now = Carbon::now();
+
+        if ($granularity === 'month') {
+            $start = $now->copy()->subMonthsNoOverflow(11)->startOfMonth();
+            $end = $now->copy()->endOfMonth();
+            $format = '%Y-%m';
+            $period = CarbonPeriod::create($start, '1 month', $end);
+        } else {
+            $days = max(7, min(90, (int) $request->get('days', 30)));
+            $start = $now->copy()->subDays($days - 1)->startOfDay();
+            $end = $now->copy()->endOfDay();
+            $format = '%Y-%m-%d';
+            $period = CarbonPeriod::create($start, '1 day', $end);
+        }
+
+        $query = Regulation::query()
+            ->whereBetween('date', [$start->toDateString(), $end->toDateString()]);
+
+        if ($request->filled('centre_id')) {
+            $query->where('centre_id', $request->integer('centre_id'));
+        }
+
+        $rows = $query
+            ->selectRaw("DATE_FORMAT(date, '{$format}') as bucket, COALESCE(SUM(amount), 0) / 100 as total")
+            ->groupBy('bucket')
+            ->pluck('total', 'bucket');
+
+        $labels = [];
+        $values = [];
+        $variations = [];
+        $prev = null;
+
+        foreach ($period as $dt) {
+            $key = $dt->format($granularity === 'month' ? 'Y-m' : 'Y-m-d');
+            $amount = round((float) ($rows[$key] ?? 0), 2);
+
+            if ($prev === null) {
+                $variation = 0.0;
+            } elseif ($prev != 0.0) {
+                $variation = round((($amount - $prev) / abs($prev)) * 100, 1);
+            } else {
+                $variation = $amount > 0 ? 100.0 : 0.0;
+            }
+
+            $labels[] = $dt->format($granularity === 'month' ? 'm/Y' : 'd/m');
+            $values[] = $amount;
+            $variations[] = $variation;
+            $prev = $amount;
+        }
+
+        $totalPeriod = round(array_sum($values), 2);
+
+        $nonZeroValues = array_values(array_filter($values, fn ($v) => $v > 0));
+        $nonZeroCount = count($nonZeroValues);
+        $lastValue = $nonZeroCount >= 1 ? $nonZeroValues[$nonZeroCount - 1] : 0.0;
+        $prevValue = $nonZeroCount >= 2 ? $nonZeroValues[$nonZeroCount - 2] : 0.0;
+
+        $lastPoint = $values[count($values) - 1] ?? 0.0;
+
+        if (count($values) >= 2 && $lastPoint == 0.0) {
+            $globalGrowth = 0.0;
+        } elseif ($prevValue != 0.0) {
+            $globalGrowth = round((($lastValue - $prevValue) / abs($prevValue)) * 100, 1);
+        } else {
+            $globalGrowth = $lastValue > 0 ? 100.0 : 0.0;
+        }
+
+        return response()->json([
+            'success'        => true,
+            'granularity'    => $granularity,
+            'labels'         => $labels,
+            'values'         => $values,
+            'variations'     => $variations,
+            'total_period'   => $totalPeriod,
+            'growth_percent' => $globalGrowth,
+        ]);
+    }
+
+    /**
+     * @param Request $request
+     * @return JsonResponse
+     *
+     * @permission DashboardController::getEncaissementsByMethodStats
+     * @permission_desc Suivi et évolution des encaissements par modes de reglèments
+     */
+    public function getEncaissementsByMethodStats(Request $request)
+    {
+        $query = Regulation::query()
+            ->join('regulation_methods', 'regulations.regulation_method_id', '=', 'regulation_methods.id')
+            ->whereNull('regulations.deleted_at');
+
+        if ($request->filled('start_date') && $request->filled('end_date')) {
+            $query->whereBetween('regulations.date', [
+                Carbon::parse($request->get('start_date'))->toDateString(),
+                Carbon::parse($request->get('end_date'))->toDateString(),
+            ]);
+        } elseif ($request->filled('days')) {
+            $days = max(1, min(365, (int) $request->get('days')));
+            $query->where('regulations.date', '>=', Carbon::now()->subDays($days - 1)->toDateString());
+        }
+
+        $rows = $query
+            ->selectRaw('regulation_methods.id as method_id')
+            ->selectRaw('regulation_methods.name as method_name')
+            ->selectRaw('regulation_methods.type_regulation as type_regulation')
+            ->selectRaw('COALESCE(SUM(regulations.amount), 0) / 100 as total_amount')
+            ->selectRaw('COUNT(regulations.id) as tx_count')
+            ->groupBy('regulation_methods.id', 'regulation_methods.name', 'regulation_methods.type_regulation')
+            ->orderByDesc('total_amount')
+            ->get();
+
+        $grandTotal = round((float) $rows->sum('total_amount'), 2);
+
+        $items = $rows->map(function ($row) use ($grandTotal) {
+            $amount = round((float) $row->total_amount, 2);
+            $sharePercent = $grandTotal > 0 ? round(($amount / $grandTotal) * 100, 1) : 0.0;
+
+            return [
+                'id'              => $row->method_id,
+                'label'           => $row->method_name,
+                'type_regulation' => $row->type_regulation,
+                'amount'          => $amount,
+                'count'           => (int) $row->tx_count,
+                'share_percent'   => $sharePercent,
+            ];
+        })->values();
+
+        return response()->json([
+            'success'     => true,
+            'total'       => $grandTotal,
+            'labels'      => $items->pluck('label'),
+            'values'      => $items->pluck('amount'),
+            'percentages' => $items->pluck('share_percent'),
+            'items'       => $items,
         ]);
     }
 }

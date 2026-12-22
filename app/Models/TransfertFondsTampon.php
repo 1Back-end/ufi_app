@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\TransfertFondsTamponStatus;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -40,6 +41,14 @@ class TransfertFondsTampon extends Model
         'cancellation_reason',
         'cancelled_by'
 
+    ];
+
+    protected $casts = [
+        'status'       => TransfertFondsTamponStatus::class,
+        'validated_at' => 'datetime',
+        'rejected_at'  => 'datetime',
+        'cancelled_at' => 'datetime',
+        'cancelled'    => 'boolean',
     ];
 
     protected static function boot()

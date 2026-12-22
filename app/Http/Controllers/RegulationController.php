@@ -61,6 +61,17 @@ class RegulationController extends Controller
             ], 404);
         }
 
+        $prestationCentreId = $facture->prestation?->centre_id;
+
+        if (!$prestationCentreId || (string) $prestationCentreId !== (string) $centreId) {
+            $prestationCentre = $facture->prestation?->centre?->name ?? "#{$prestationCentreId}";
+            $activeCentre = Centre::find($centreId)?->name ?? "#{$centreId}";
+
+            return response()->json([
+                'message' => "Encaissement bloqué : la prestation appartient au centre {$prestationCentre}, alors que votre caisse active est sur le centre {$activeCentre}."
+            ], 403);
+        }
+
         $caisse = Caisse::where('user_id', $auth->id)
             ->where('centre_id', $centreId)
             ->where('is_active', true)

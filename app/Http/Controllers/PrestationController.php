@@ -7,6 +7,8 @@ use App\Enums\CommissionCalculationType;
 use App\Enums\CommissionContext;
 use App\Enums\CommissionStatus;
 use App\Enums\RendezVousType;
+use App\Enums\SessionCaisseStatus;
+use App\Enums\SessionElementStatus;
 use App\Enums\StateExamen;
 use App\Enums\StateFacture;
 use App\Enums\StatusRegulation;
@@ -38,6 +40,7 @@ use App\Models\PatientAccessCode;
 use App\Models\PatientResultArchive;
 use App\Models\Prestation;
 use App\Models\Prestationable;
+use App\Models\PrestationCancellationCount;
 use App\Models\PriseEnCharge;
 use App\Models\Product;
 use App\Models\RegulationMethod;
@@ -343,6 +346,233 @@ class PrestationController extends Controller
         ]);
     }
 
+
+    /**
+     * @param Request $request
+     * @return JsonResponse
+     *
+     * @permission PrestationController::cancel_prestation
+     * @permission_desc Afficher l'historique des prestations annulées
+     */
+    public function cancel_prestation(Request $request)
+    {
+        $centreId = $request->header('centre');
+        $prestationsQuery = Prestation::with([
+            'createdBy:id,nom_utilisateur',
+            'updatedBy:id,nom_utilisateur',
+            'printer:id,nom_utilisateur',
+            'validator:id,nom_utilisateur',
+            'prelevate:id,nom_utilisateur',
+            'deliverer:id,nom_utilisateur',
+            'cancelled:id,nom_utilisateur',
+            'payableBy',
+            'client',
+            'client.sexe',
+            'client.societe',
+            'consultant',
+            'consultant',
+            'priseCharge',
+            'priseCharge.assureur',
+            'priseCharge.quotation',
+            'actes',
+            'soins',
+            'consultations',
+            'hospitalisations',
+            'products',
+            'examens',
+            'examens.kbPrelevement',
+            'examens.typePrelevement',
+            'examens.paillasse',
+            'examens.subFamilyExam',
+            'examens.subFamilyExam.familyExam',
+            'examens.elementPaillasses',
+            'examens.elementPaillasses.group_populations',
+            'examens.elementPaillasses.typeResult',
+            'examens.elementPaillasses.catPredefinedList',
+            'examens.elementPaillasses.parent',
+            'examens.elementPaillasses.children',
+            'centre',
+            'factures',
+            'factures.regulations',
+            'factures.regulations.regulationMethod',
+            'results',
+            'results.elementPaillasse',
+            'results.elementPaillasse.examen',
+            'results.elementPaillasse.group_populations',
+            'results.groupePopulation',
+        ])
+            ->where('regulated', 3)
+            ->where('centre_id', $centreId)
+            ->when($request->filled('search'), function (Builder $query) use ($request) {
+                $search = $request->input('search');
+                $query->where(function (Builder $q) use ($search) {
+                    $q->where('id', 'like', "%{$search}%")
+                        ->orWhereHas('client', function ($clientQuery) use ($search) {
+                            $clientQuery->where('nomcomplet_client', 'like', "%{$search}%")
+                                ->orWhere('prenom_cli', 'like', "%{$search}%")
+                                ->orWhere('secondprenom_cli', 'like', "%{$search}%")
+                                ->orWhere('nom_cli', 'like', "%{$search}%");
+                        })
+                        ->orWhereHas('delivery_chanel', function ($channelQuery) use ($search) {
+                            $channelQuery->where('name', 'like', "%{$search}%")
+                                ->orWhere('code', 'like', "%{$search}%")
+                                ->orWhere('id', 'like', "%{$search}%");
+                        })
+                        ->orWhereHas('consultant', function ($consultantQuery) use ($search) {
+                            $consultantQuery->where('nom', 'like', "%{$search}%")
+                                ->orWhere('prenom', 'like', "%{$search}%")
+                                ->orWhere('ref', 'like', "%{$search}%")
+                                ->orWhere('id', 'like', "%{$search}%")
+                                ->orWhere('nomcomplet', 'like', "%{$search}%");
+                        })
+                        ->orWhereHas('factures', function ($factureQuery) use ($search) {
+                            $factureQuery->where('code', 'like', "%{$search}%")
+                                ->orWhere('id', 'like', "%{$search}%")
+                                ->orWhere('sequence', 'like', "%{$search}%");
+                        });
+                });
+            })
+            ->when($request->input('client_id'), function ($query) use ($request) {
+                $query->where('client_id', $request->input('client_id'));
+            })
+            ->when($request->input('consultant_id'), function ($query) use ($request) {
+                $query->where('consultant_id', $request->input('consultant_id'));
+            })
+            ->when($request->input('type'), function ($query) use ($request) {
+                $query->where('type', $request->input('type'));
+            })
+            ->when($request->input('mode_paiement'), function ($query) use ($request) {
+                if ($request->input('mode_paiement') == 'client-tiers') {
+                    $query->whereNotNull('payable_by');
+                }
+
+                if ($request->input('mode_paiement') == 'assurance') {
+                    $query->whereNotNull('prise_charge_id');
+                }
+
+                if ($request->input('mode_paiement') == 'lui-meme') {
+                    $query->whereNull('payable_by')->whereNull('prise_charge_id');
+                }
+            })
+            ->when($request->input('programmation_date_start') && $request->input('programmation_date_end'), function (Builder $query) use ($request) {
+                $startDate = $request->input('programmation_date_start');
+                $endDate = $request->input('programmation_date_end');
+                if ($startDate && $endDate) {
+                    $query->whereBetween('programmation_date', [$startDate, $endDate]);
+                }
+            })
+            ->when($request->input('order'), function (Builder $query) use ($request) {
+                $query->orderBy($request->input('order')['column'], $request->input('order')['direction']);
+            }, function (Builder $query) {
+                $query->latest();
+            })
+            ->when($request->has('regulated'), function (Builder $query) use ($request) {
+                if (is_array($request->input('regulated'))) {
+                    $query->whereIn('regulated', $request->input('regulated'));
+                } else {
+                    $query->where('regulated', $request->input('regulated'));
+                }
+            })
+            ->when($request->filled('type_visite'), function (Builder $query) use ($request) {
+                $typeVisite = $request->input('type_visite');
+
+                if (is_array($typeVisite)) {
+                    $filtered = array_filter($typeVisite, fn ($v) => !is_null($v) && $v !== '');
+                    if (!empty($filtered)) {
+                        $query->whereIn('type_visite', $filtered);
+                    }
+                } else {
+                    $query->where('type_visite', $typeVisite);
+                }
+            })
+            ->when($request->input('factures_created_at'), function ($query) use ($request) {
+                $query->whereHas('factures', function ($query) use ($request) {
+                    $query->whereDate('factures.created_at', $request->input('factures_created_at'));
+                });
+            })
+            ->when($request->input('created_at'), function (Builder $query) use ($request) {
+                $query->whereDate('created_at', $request->input('created_at'));
+            })
+            ->when($request->input('prelevement'), function (Builder $query) use ($request) {
+                $query->whereHas('prestationables', function ($query) {
+                    $query->whereNull('prestationables.prelevements');
+                })->whereIn('type', [TypePrestation::LABORATOIR->value, TypePrestation::CAMPAGNE->value])
+                    ->whereHas('factures', function ($query) {
+                        $query->where('factures.type', 2);
+                    });
+            })
+            ->when($request->input('results'), function (Builder $query) use ($request) {
+                $query->whereHas('prestationables', function ($query) use ($request) {
+                    $query->when($request->input("result_status"), function (Builder $query) use ($request) {
+                        $query->whereIn('prestationables.status_examen', is_array($request->input("result_status")) ? $request->input("result_status") : [$request->input("result_status")])
+                            ->when($request->input('state_null'), function (Builder $query) {
+                                $query->orWhereNull('prestationables.status_examen');
+                            });
+                    }, function (Builder $query) {
+                        $query->whereNotNull('prelevements');
+                    });
+                })->whereIn('type', [TypePrestation::LABORATOIR->value, TypePrestation::CAMPAGNE->value])
+                    ->when($request->input('paillasse'), function (Builder $query) use ($request) {
+                        $query->whereHas('examens', function ($query) use ($request) {
+                            $query->where('paillasse_id', $request->input('paillasse'));
+                        });
+                    });
+            })
+            ->when($request->input('show_results'), function (Builder $query) use ($request) {
+                $query->whereHas('prestationables', function ($query) use ($request) {
+                    $query->whereIn('status_examen', $request->input("states"));
+                })->whereIn('type', [TypePrestation::LABORATOIR->value, TypePrestation::CAMPAGNE->value]);
+            })
+            ->when($request->input('prestation_id'), function (Builder $query) use ($request) {
+                $query->where('id', $request->input('prestation_id'));
+            })
+            ->when($request->input('prestation_id'), fn (Builder $builder) => $builder->where('id', $request->input('prestation_id')));
+
+        $prestations = $prestationsQuery->clone()->paginate(
+            perPage: $request->input('per_page', 25),
+            page: $request->input('page', 1)
+        );
+
+        $anteririorResult = [];
+        if ($request->input('show_results')) {
+            $prestationIds = $prestations->pluck('id')->toArray();
+            foreach ($prestations->items() as $prestation) {
+                foreach ($prestation->examens as $examen) {
+                    foreach ($examen->elementPaillasses as $elementPaillasse) {
+                        $result = Result::query()
+                            ->with([
+                                'elementPaillasse',
+                                'elementPaillasse.typeResult'
+                            ])
+                            ->where('created_at', '<', $prestation->created_at)
+                            ->where('element_paillasse_id', $elementPaillasse->id)
+                            ->whereNotIn('prestation_id', $prestationIds)
+                            ->whereHas('prestation', function ($query) use ($prestation) {
+                                $query->where('client_id', request()->input('client_id'));
+                            })
+                            ->latest()
+                            ->first();
+
+                        if ($result) {
+                            $anteririorResult[] = [
+                                'prestation_id' => $result->prestation_id,
+                                'element_paillasse_id' => $elementPaillasse->id,
+                                'result' => $result,
+                            ];
+                        }
+                    }
+                }
+            }
+        }
+
+
+        return response()->json([
+            'prestations' => $prestations,
+            'regulation_methods' => RegulationMethod::all(),
+            'anteririorResult' => $anteririorResult,
+        ]);
+    }
+
     /**
      * Affiche la liste des résultats journaliers (remis aujourd'hui).
      *
@@ -540,6 +770,11 @@ class PrestationController extends Controller
         $dateLimit = Carbon::now()->subDays(3)->startOfDay();
         $prestations = Prestation::where('created_by', $userId)
             ->whereNull('deleted_at')
+            ->whereNull('cancelled_at')
+            ->where(function ($query) {
+                $query->whereNull('regulated')
+                    ->orWhere('regulated', '!=', 3);
+            })
             ->where('centre_id', $centreId)
             ->where('created_at', '>=', $dateLimit)
             ->whereDoesntHave('factures', function ($query) {
@@ -558,6 +793,7 @@ class PrestationController extends Controller
                 'message' => "Vous avez {$count} prestation(s) sans facture de type 2 sur les 3 derniers jours : {$codes}. Veuillez créer leurs factures avant de continuer."
             ];
         }
+
         return [
             'status' => true
         ];
@@ -1082,6 +1318,152 @@ class PrestationController extends Controller
             DB::rollBack();
             return response()->json([
                 'message' => "Erreur lors de la suppression : " . $e->getMessage()
+            ], 500);
+        }
+    }
+
+    /**
+     * @param PrestationRequest $request
+     * @param Prestation $prestation
+     * @return JsonResponse
+     *
+     * @permission PrestationController::cancel
+     * @permission_desc Annuler une prestation
+     * @throws \Throwable
+     */
+    public function cancel(Request $request, Prestation $prestation)
+    {
+        $auth = $request->user() ?? auth()->user();
+        $centreId = $request->header('centre') ?? $prestation->centre_id;
+
+        $request->validate([
+            'reason_or_cancel' => 'required|string|max:1000',
+        ]);
+
+        if (!$auth) {
+            return response()->json([
+                'message' => __('Utilisateur non authentifié.')
+            ], 401);
+        }
+
+        $prestationDateRaw = $prestation->created_at;
+        if ($prestationDateRaw && Carbon::parse($prestationDateRaw)->startOfDay()->lt(now()->startOfDay())) {
+            return response()->json([
+                'message' => __("Impossible d'annuler une prestation antérieure à la date d'aujourd'hui.")
+            ], 422);
+        }
+
+        DB::beginTransaction();
+
+        try {
+            $lockedPrestation = Prestation::with([
+                'factures.sessionElements',
+                'factures.regulations',
+            ])
+                ->whereKey($prestation->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($lockedPrestation->cancelled_at) {
+                DB::rollBack();
+                return response()->json([
+                    'message' => __('Cette prestation est déjà annulée.')
+                ], 422);
+            }
+
+            $now = now();
+
+            $lockedPrestation->update([
+                'regulated'        => 3,
+                'reason_or_cancel' => $request->reason_or_cancel,
+                'cancelled_by'     => $auth->id,
+                'cancelled_at'     => $now,
+                'updated_by' => $auth->id,
+            ]);
+
+            foreach ($lockedPrestation->factures as $facture) {
+                foreach ($facture->sessionElements as $element) {
+                    $sessionCaisse = SessionCaisse::where('id', $element->session_id)
+                        ->where('caisse_id', $element->caisse_id)
+                        ->where('centre_id', $element->centre_id ?? $centreId)
+                        ->where('etat', SessionCaisseStatus::OUVERTE->value)
+                        ->lockForUpdate()
+                        ->first();
+
+                    if (!$sessionCaisse) {
+                        $sessionCaisse = SessionCaisse::where('caisse_id', $element->caisse_id)
+                            ->where('centre_id', $element->centre_id ?? $centreId)
+                            ->where('etat', SessionCaisseStatus::OUVERTE->value)
+                            ->latest('ouverture_ts')
+                            ->lockForUpdate()
+                            ->first();
+                    }
+
+                    if ($sessionCaisse) {
+                        $isPriorElement = $element->status === SessionElementStatus::SOLDE_FACTURE_ANTERIEURE->value;
+
+                        if ($isPriorElement) {
+                            $sessionCaisse->decrement('amount_account', $element->montant);
+                        } else {
+                            $sessionCaisse->decrement('solde', $element->montant);
+                            $sessionCaisse->decrement('current_sold', $element->montant);
+                            $sessionCaisse->decrement('sold_without_small_change', $element->montant);
+                        }
+                    }
+
+                    $element->update([
+                        'is_deleted' => true,
+                        'updated_by' => $auth->id,
+                    ]);
+                    $element->delete();
+                }
+
+                foreach ($facture->regulations as $regulation) {
+                    $regulation->delete();
+                }
+
+                $facture->delete();
+            }
+
+            $stat = PrestationCancellationCount::withTrashed()
+                ->where('user_id', $auth->id)
+                ->where('centre_id', $centreId)
+                ->lockForUpdate()
+                ->first();
+
+            if (!$stat) {
+                $stat = PrestationCancellationCount::create([
+                    'user_id'           => $auth->id,
+                    'centre_id'         => $centreId,
+                    'cancel_count'      => 1,
+                    'last_cancelled_at' => $now,
+                    'created_by'        => $auth->id,
+                    'updated_by'        => $auth->id,
+                ]);
+            } else {
+                if ($stat->trashed()) {
+                    $stat->restore();
+                }
+
+                $stat->increment('cancel_count');
+                $stat->update([
+                    'last_cancelled_at' => $now,
+                    'updated_by'        => $auth->id,
+                ]);
+            }
+
+            DB::commit();
+
+            return response()->json([
+                'message' => __('Prestation annulée, factures annulées et solde de caisse mis à jour avec succès !'),
+                'data'    => $lockedPrestation->fresh(['factures']),
+                'stats'   => $stat->fresh(),
+            ]);
+        } catch (\Throwable $e) {
+            DB::rollBack();
+
+            return response()->json([
+                'message' => "Erreur lors de l'annulation : " . $e->getMessage(),
             ], 500);
         }
     }
@@ -2822,7 +3204,7 @@ class PrestationController extends Controller
                     $prestations->where('regulated', 2);
                     $titreParts[] = "Facturés réglés";
                 } elseif ($request->status === 'non_regle') {
-                    $prestations->whereIn('regulated', [0, 1, 5]);
+                    $prestations->whereIn('regulated', [0, 1, 5,9,8]);
                     $titreParts[] = "Facturés non réglés";
                 }
             } elseif (!$request->filled('date_reglement_start')) {
@@ -2992,7 +3374,7 @@ class PrestationController extends Controller
                     $prestations->where('regulated', 2);
                     $titreParts[] = "Facturés réglés";
                 } elseif ($request->status === 'non_regle') {
-                    $prestations->whereIn('regulated', [0, 1, 5]);
+                    $prestations->whereIn('regulated', [0, 1, 5,9,8]);
                     $titreParts[] = "Facturés non réglés";
                 }
             } elseif (!$request->filled('date_reglement_start')) {
@@ -3111,6 +3493,367 @@ class PrestationController extends Controller
                 'filename'    => $fileName,
             ], 200);
 
+        } catch (\Exception $e) {
+            DB::rollBack();
+            return response()->json([
+                'message' => 'Une erreur est survenue lors de la génération du rapport.',
+                'error'   => $e->getMessage()
+            ], 500);
+        }
+    }
+
+
+    /**
+     * Generate and return a PDF report of invoices and prestations for a specific patient.
+     *
+     * @param Request $request
+     *
+     * @return JsonResponse
+     *
+     * @permission PrestationController::get_facture_by_patient
+     * @permission_desc Imprimer l'état des factures et prestations d'un patient
+     * @throws Throwable
+     */
+    public function get_facture_by_patient(Request $request)
+    {
+        $request->validate([
+            'client_id' => 'required|integer|exists:clients,id',
+            'prise_charge_id' => 'nullable|integer',
+            'payable_by' => 'nullable|integer|exists:clients,id',
+        ]);
+
+        DB::beginTransaction();
+
+        try {
+            $user = $request->user();
+
+            if (!$user) {
+                DB::rollBack();
+                return response()->json([
+                    'message' => 'Utilisateur non authentifié.'
+                ], 401);
+            }
+
+            $client = Client::findOrFail($request->client_id);
+
+            $prestations = Prestation::with([
+                'factures.regulations',
+                'client',
+                'consultant',
+                'prestationables',
+                'centre',
+                'priseCharge',
+                'payableBy'
+            ])
+                ->where('centre_id', $request->header('centre'))
+                ->where('client_id', $client->id);
+
+            $titreParts = ["Patient : {$client->nomcomplet_client}"];
+
+            if ($request->filled('status')) {
+                if ($request->status === 'regle') {
+                    $prestations->whereIn('regulated', [2,9]);
+                    $titreParts[] = "Facturés réglés";
+                } elseif ($request->status === 'non_regle') {
+                    $prestations->whereIn('regulated', [0, 1, 5, 9,8]);
+                    $titreParts[] = "Facturés non réglés";
+                }
+            } elseif (!$request->filled('date_reglement_start')) {
+                $titreParts[] = "Réglés et Non réglés";
+            }
+
+            if ($request->filled('payment_type')) {
+                $paymentType = $request->payment_type;
+
+                if ($paymentType === 'prise_en_charge') {
+                    $prestations->whereHas('priseCharge', function ($q) use ($request) {
+                        if ($request->filled('prise_charge_id')) {
+                            $q->where('assureur_id', $request->prise_charge_id);
+                        }
+                    });
+                    $titreParts[] = "Prise en charge";
+                } elseif ($paymentType === 'client_tiers') {
+                    $prestations->whereHas('payableBy');
+                    if ($request->filled('payable_by')) {
+                        $prestations->where('payable_by', $request->payable_by);
+                    }
+                    $titreParts[] = "Client tiers";
+                } elseif ($paymentType === 'comptant') {
+                    $prestations->whereDoesntHave('priseCharge')
+                        ->whereNull('payable_by');
+                    $titreParts[] = "Comptant";
+                }
+            } else {
+                if ($request->filled('prise_charge_id')) {
+                    $prestations->whereHas('priseCharge', function ($q) use ($request) {
+                        $q->where('assureur_id', $request->prise_charge_id);
+                    });
+                }
+                if ($request->filled('payable_by')) {
+                    $prestations->where('payable_by', $request->payable_by);
+                }
+            }
+
+            if ($request->filled('facture_start') && $request->filled('facture_end')) {
+                $startFacture = Carbon::parse($request->facture_start)->startOfDay();
+                $endFacture   = Carbon::parse($request->facture_end)->endOfDay();
+
+                $prestations->whereHas('factures', function ($q) use ($startFacture, $endFacture) {
+                    $q->whereBetween('created_at', [$startFacture, $endFacture]);
+                });
+
+                $titreParts[] = "Factures du {$startFacture->format('d/m/Y')} au {$endFacture->format('d/m/Y')}";
+            }
+
+            if ($request->filled('prestation_start') && $request->filled('prestation_end')) {
+                $startPresta = Carbon::parse($request->prestation_start)->startOfDay();
+                $endPresta   = Carbon::parse($request->prestation_end)->endOfDay();
+                $prestations->whereBetween('prestations.created_at', [$startPresta, $endPresta]);
+                $titreParts[] = "Prestations du {$startPresta->format('d/m/Y')} au {$endPresta->format('d/m/Y')}";
+            }
+
+            if ($request->filled('date_reglement_start') && $request->filled('date_reglement_end')) {
+                $startReg = Carbon::parse($request->date_reglement_start)->startOfDay();
+                $endReg   = Carbon::parse($request->date_reglement_end)->endOfDay();
+                $factureIds = \App\Models\Regulation::whereBetween('date', [$startReg, $endReg])
+                    ->pluck('facture_id');
+
+                $prestations->whereHas('factures', function ($q) use ($factureIds) {
+                    $q->whereIn('id', $factureIds);
+                });
+
+                $titreParts[] = "Règlements du {$startReg->format('d/m/Y')} au {$endReg->format('d/m/Y')}";
+            }
+
+            if (
+                !$request->filled('facture_start')
+                && !$request->filled('prestation_start')
+                && !$request->filled('date_reglement_start')
+            ) {
+                $todayStart = Carbon::today()->startOfDay();
+                $todayEnd   = Carbon::today()->endOfDay();
+                $prestations->whereBetween('prestations.created_at', [$todayStart, $todayEnd]);
+                $titreParts[] = "Prestations du jour ({$todayStart->format('d/m/Y')})";
+            }
+
+            $prestations = $prestations->orderBy('created_at', 'ASC')->get();
+
+            if ($prestations->isEmpty()) {
+                DB::rollBack();
+                return response()->json([
+                    'message' => 'Aucune donnée trouvée.'
+                ], 404);
+            }
+
+            $centre = Centre::find($request->header('centre'));
+            $media  = $centre?->medias()->where('name', 'logo')->first();
+            $titre  = implode(" - ", $titreParts);
+
+            $data = [
+                'prestations' => $prestations,
+                'logo'        => $media ? 'storage/' . $media->path . '/' . $media->filename : '',
+                'centre'      => $centre,
+                'titre'       => $titre,
+                'client'      => $client,
+                'user'        => $user,
+                'request'     => $request,
+            ];
+
+            $fileName   = strtoupper('prestations-patient-' . $client->id . '-' . now()->format('YmdHis') . '.pdf');
+            $folderPath = 'storage/prestations-clients';
+            $filePath   = $folderPath . '/' . $fileName;
+
+            if (!file_exists($folderPath)) {
+                mkdir($folderPath, 0755, true);
+            }
+            $footer = 'pdfs.reports.factures.footer';
+
+            save_browser_shot_pdf(
+                view: 'pdfs.prestations-by-clients.prestations-by-clients',
+                data: $data,
+                folderPath: $folderPath,
+                path: $filePath,
+                margins: [5, 5, 5, 5],
+                footer: $footer
+            );
+
+            if (!file_exists($filePath)) {
+                DB::rollBack();
+                return response()->json(['message' => 'Le fichier PDF n\'a pas été généré.'], 500);
+            }
+
+            DB::commit();
+
+            $pdfContent = file_get_contents($filePath);
+            $base64     = base64_encode($pdfContent);
+
+            return response()->json([
+                'prestations' => $prestations,
+                'client'      => $client,
+                'user'        => $user,
+                'base64'      => $base64,
+                'url'         => $filePath,
+                'filename'    => $fileName,
+            ], 200);
+        } catch (\Exception $e) {
+            DB::rollBack();
+            return response()->json([
+                'message' => 'Une erreur est survenue lors de la génération du rapport.',
+                'error'   => $e->getMessage()
+            ], 500);
+        }
+    }
+
+
+    /**
+     * Generate and return a PDF report of invoices and prestations for a specific patient.
+     *
+     * @param Request $request
+     *
+     * @return JsonResponse
+     *
+     * @permission PrestationController::get_facture_by_visit_type
+     * @permission_desc Imprimer l'état des prestations par cadre de la prestation
+     * @throws Throwable
+     */
+    public function get_facture_by_visit_type(Request $request)
+    {
+        $request->validate([
+            'type_visite' => 'nullable',
+        ]);
+
+        DB::beginTransaction();
+
+        try {
+            $user = $request->user();
+
+            if (!$user) {
+                DB::rollBack();
+                return response()->json([
+                    'message' => 'Utilisateur non authentifié.'
+                ], 401);
+            }
+
+            $prestations = Prestation::with([
+                'factures.regulations',
+                'client',
+                'consultant',
+                'prestationables',
+                'centre',
+                'priseCharge',
+                'payableBy'
+            ])
+                ->where('centre_id', $request->header('centre'))
+                ->when($request->filled('type_visite'), function ($query) use ($request) {
+                    $query->where('type_visite', $request->type_visite);
+                });
+
+            $typeVisiteValue = $request->type_visite;
+            $typeVisiteLabel = TypeVisitePrestation::label($typeVisiteValue);
+
+            $periodeTexte = null;
+
+            if ($request->filled('facture_start') && $request->filled('facture_end')) {
+                $startFacture = Carbon::parse($request->facture_start)->startOfDay();
+                $endFacture   = Carbon::parse($request->facture_end)->endOfDay();
+
+                $prestations->whereHas('factures', function ($q) use ($startFacture, $endFacture) {
+                    $q->whereBetween('created_at', [$startFacture, $endFacture]);
+                });
+
+                $periodeTexte = "factures du {$startFacture->format('d/m/Y')} au {$endFacture->format('d/m/Y')}";
+            }
+
+            if ($request->filled('prestation_start') && $request->filled('prestation_end')) {
+                $startPresta = Carbon::parse($request->prestation_start)->startOfDay();
+                $endPresta   = Carbon::parse($request->prestation_end)->endOfDay();
+                $prestations->whereBetween('prestations.created_at', [$startPresta, $endPresta]);
+
+                $periodeTexte = "du {$startPresta->format('d/m/Y')} au {$endPresta->format('d/m/Y')}";
+            }
+
+            if ($request->filled('date_reglement_start') && $request->filled('date_reglement_end')) {
+                $startReg = Carbon::parse($request->date_reglement_start)->startOfDay();
+                $endReg   = Carbon::parse($request->date_reglement_end)->endOfDay();
+                $factureIds = \App\Models\Regulation::whereBetween('date', [$startReg, $endReg])
+                    ->pluck('facture_id');
+
+                $prestations->whereHas('factures', function ($q) use ($factureIds) {
+                    $q->whereIn('id', $factureIds);
+                });
+
+                $periodeTexte = "règlements du {$startReg->format('d/m/Y')} au {$endReg->format('d/m/Y')}";
+            }
+
+            if (!$periodeTexte) {
+                $todayStart = Carbon::today()->startOfDay();
+                $todayEnd   = Carbon::today()->endOfDay();
+                $prestations->whereBetween('prestations.created_at', [$todayStart, $todayEnd]);
+
+                $periodeTexte = "du {$todayStart->format('d/m/Y')}";
+            }
+
+            $prestations = $prestations->orderBy('created_at', 'ASC')->get();
+
+            if ($prestations->isEmpty()) {
+                DB::rollBack();
+                return response()->json([
+                    'message' => 'Aucune donnée trouvée.'
+                ], 404);
+            }
+
+            $centre = Centre::find($request->header('centre'));
+            $media  = $centre?->medias()->where('name', 'logo')->first();
+            $titre  = "{$typeVisiteLabel} {$periodeTexte}";
+
+            $data = [
+                'prestations'       => $prestations,
+                'logo'              => $media ? 'storage/' . $media->path . '/' . $media->filename : '',
+                'centre'            => $centre,
+                'titre'             => $titre,
+                'type_visite'       => $typeVisiteValue,
+                'type_visite_label' => $typeVisiteLabel,
+                'user'              => $user,
+                'request'           => $request,
+            ];
+
+            $fileName   = strtoupper('prestations-type-visite-' . ($typeVisiteValue ?? 'campagnes') . '-' . now()->format('YmdHis') . '.pdf');
+            $folderPath = 'storage/prestations-visit-types';
+            $filePath   = $folderPath . '/' . $fileName;
+
+            if (!file_exists($folderPath)) {
+                mkdir($folderPath, 0755, true);
+            }
+            $footer = 'pdfs.reports.factures.footer';
+
+            save_browser_shot_pdf(
+                view: 'pdfs.prestations-by-visit-type.prestations-by-visit-type',
+                data: $data,
+                folderPath: $folderPath,
+                path: $filePath,
+                margins: [5, 5, 5, 5],
+                footer: $footer
+            );
+
+            if (!file_exists($filePath)) {
+                DB::rollBack();
+                return response()->json(['message' => 'Le fichier PDF n\'a pas été généré.'], 500);
+            }
+
+            DB::commit();
+
+            $pdfContent = file_get_contents($filePath);
+            $base64     = base64_encode($pdfContent);
+
+            return response()->json([
+                'prestations'       => $prestations,
+                'type_visite'       => $typeVisiteValue,
+                'type_visite_label' => $typeVisiteLabel,
+                'user'              => $user,
+                'base64'            => $base64,
+                'url'               => url($filePath),
+                'filename'          => $fileName,
+            ], 200);
         } catch (\Exception $e) {
             DB::rollBack();
             return response()->json([
