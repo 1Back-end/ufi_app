@@ -38,8 +38,7 @@ class ClientRequest extends FormRequest
             'tel_cli' => ['nullable', 'required_if:type_cli,' . TypeClient::NORMAL->value, 'prohibited_if:client_anonyme_cli,true',],
             'prenom_cli' => ['nullable'],
             'secondprenom_cli' => ['nullable'],
-            'date_naiss_cli' => ['nullable', 'required_if:type_cli,' . TypeClient::NORMAL->value,
-                'date:Y-m-d', 'before_or_equal:' . now()->format('Y-m-d'), 'after_or_equal:1900-01-01',],
+            'date_naiss_cli' => ['nullable', 'required_if:type_cli,' . TypeClient::NORMAL->value, 'date:Y-m-d', 'before_or_equal:' . now()->format('Y-m-d'), 'after_or_equal:1900-01-01',],
             'date_naiss_cli_estime' => ['boolean','required_if:type_cli,' . TypeClient::NORMAL->value],
             'age' => ['nullable', 'required_if:date_naiss_cli_estime,true', 'integer', 'min:0', 'max:120'],
             'tel2_cli' => ['nullable'],
@@ -59,6 +58,7 @@ class ClientRequest extends FormRequest
             'urgent_contact' => ['nullable'],
             'urgent_contact_number' => ['nullable'],
             'religion' => ['nullable'],
+            'profession' => ['nullable'],
         ];
     }
 

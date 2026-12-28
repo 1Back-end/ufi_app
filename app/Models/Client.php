@@ -53,7 +53,8 @@ class Client extends Model
         'urgent_contact',
         'urgent_contact_number',
         'religion',
-        'health_card_number'
+        'health_card_number',
+        'profession'
     ];
 
     protected $appends = ['age', 'validity_card', 'age_month', 'fullname','age_client'];
@@ -62,8 +63,6 @@ class Client extends Model
     {
         return Attribute::make(
             get: function () {
-
-                // Vérifie si le préfixe contient "epouse" peu importe la casse ou les espaces
                 if ($this->prefix && $this->prefix->prefixe == "Epouse") {
                     return trim("{$this->nomcomplet_client}");
                 }
@@ -72,7 +71,6 @@ class Client extends Model
         );
     }
 
-    // Le nom doit être caché pour le client annonyme lorsqu’on l’affiche
     protected function nomCli(): Attribute
     {
         return Attribute::make(
@@ -235,10 +233,10 @@ class Client extends Model
         return $this->hasManyThrough(
             Facture::class,
             Prestation::class,
-            'payable_by', // Foreign key on Prestation
-            'prestation_id',      // Foreign key on Facture
-            'id',                 // Local key on PriseEnCharge
-            'id'                  // Local key on Prestation
+            'payable_by',
+            'prestation_id',
+            'id',
+            'id'
         )->where('factures.type', 2)
             ->where('factures.state', StateFacture::IN_PROGRESS->value);
     }
