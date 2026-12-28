@@ -298,51 +298,65 @@ class ResultController extends Controller
     public function cancel(Request $request)
     {
         $request->validate([
-            'data' => ['required', 'array'],
+            'data'                 => ['required', 'array'],
             'data.*.prestation_id' => ['required', 'integer', 'exists:prestations,id'],
-            'data.*.examen_ids' => ['required', 'array'],
-            'data.*.examen_ids.*' => ['required', 'integer', 'exists:examens,id'],
+            'data.*.examen_ids'    => ['required', 'array'],
+            'data.*.examen_ids.*'  => ['required', 'integer', 'exists:examens,id'],
         ]);
 
-        foreach ($request->data as $data) {
-            $prestation = Prestation::find($data['prestation_id']);
+        try {
+            foreach ($request->data as $data) {
+                $prestation = Prestation::find($data['prestation_id']);
 
-            foreach ($data['examen_ids'] as $examen_id) {
-                $prestationable = Prestationable::where('prestation_id', $prestation->id)
-                    ->where('prestationable_type', Examen::class)
-                    ->where('prestationable_id', $examen_id)
-                    ->first();
-                if ($prestationable) {
-                    $prestationable->update([
-                        'status_examen' => StateExamen::CANCELLED->value,
-                        'cancelled_at'  => now(),
-                        'cancelled_by'  => auth()->id(),
+                foreach ($data['examen_ids'] as $examen_id) {
+                    $prestationable = Prestationable::where('prestation_id', $prestation->id)
+                        ->where('prestationable_type', Examen::class)
+                        ->where('prestationable_id', $examen_id)
+                        ->first();
+
+                    if ($prestationable) {
+                        $prestationable->update([
+                            'status_examen' => StateExamen::CANCELLED->value,
+                            'cancelled_at'  => now(),
+                            'cancelled_by'  => auth()->id(),
+                        ]);
+                    }
+
+                    $examen = Examen::find($examen_id);
+                    if (!$examen) {
+                        continue;
+                    }
+
+                    foreach ($examen->elementPaillasses as $elementPaillasse) {
+                        Result::where('prestation_id', $prestation->id)
+                            ->where('element_paillasse_id', $elementPaillasse->id)
+                            ->forceDelete();
+                    }
+                }
+
+                if ($prestation) {
+                    $prestation->update([
+                        'cancelled_at' => now(),
+                        'cancelled_by' => auth()->id(),
+                        'updated_by'   => auth()->id(),
                     ]);
                 }
-
-                $examen = Examen::find($examen_id);
-                if (!$examen) {
-                    continue;
-                }
-
-                foreach ($examen->elementPaillasses as $elementPaillasse) {
-                    Result::where('prestation_id', $prestation->id)
-                        ->where('element_paillasse_id', $elementPaillasse->id)
-                        ->forceDelete();
-                }
             }
-            if ($prestation) {
-                $prestation->update([
-                    'cancelled_at' => now(),
-                    'cancelled_by' => auth()->id(),
-                    'updated_by' => auth()->id(),
-                ]);
-            }
+
+            return response()->json([
+                'message' => __('Le resultat a été annuler avec succès !'),
+            ], 202);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'message' => $e->getMessage(),
+                'debug'   => [
+                    'exception' => get_class($e),
+                    'file'      => $e->getFile(),
+                    'line'      => $e->getLine(),
+                    'payload'   => $request->all(),
+                ],
+            ], 500);
         }
-
-        return response()->json([
-            "message" => __("Le resultat a été annuler avec succès !")
-        ], 202);
     }
 
     /**

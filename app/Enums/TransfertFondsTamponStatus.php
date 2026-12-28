@@ -28,7 +28,7 @@ enum TransfertFondsTamponStatus: string
             self::VALIDATED => '#16a34a',
             self::CANCELLED => '#64748b',
             self::FAILED    => '#dc2626',
-            self::REJECTED  => '#ea580c', 
+            self::REJECTED  => '#ea580c',
         };
     }
 }
