@@ -17,7 +17,6 @@ return new class extends Migration
 
         Schema::table('prestations', function (Blueprint $table) {
             $table->string('type_visite')
-                ->default(TypeVisitePrestation::AUTRES->value)
                 ->after('id');
         });
     }

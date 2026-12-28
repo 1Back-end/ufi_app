@@ -366,6 +366,7 @@ Route::middleware(['activity'])->group(function () {
         Route::patch('dossier_locations/{id}/is_active', [\App\Http\Controllers\DossierLocationController::class, 'updateStatus']);
         Route::get('/clients/{clientId}/last_appointments', [RendezVousController::class, 'dernieresChronologies']);
         Route::get('/clients/{clientId}/last_parameters', [RendezVousController::class, 'dernieresParametres']);
+        Route::get('registre-medecine-generale', [ClientController::class, 'registreGeneraliste']);
 
         Route::apiResource('dossiers_consultations', DossierConsultationController::class);
         Route::post('dossiers_consultations/{id}/update', [\App\Http\Controllers\DossierConsultationController::class, 'update_dossiers']);

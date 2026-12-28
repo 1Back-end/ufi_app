@@ -657,4 +657,85 @@ class ClientController extends Controller
             ], 500);
         }
     }
+
+    public function registreGeneraliste(Request $request)
+    {
+        $centreId = $request->header('centre');
+        if (!$centreId) {
+            return response()->json([
+                'message' => 'Centre non fourni'
+            ], 400);
+        }
+
+        $validated = $request->validate([
+            'startDate' => ['required', 'date'],
+            'endDate'   => ['required', 'date', 'after_or_equal:startDate'],
+        ]);
+
+        $startDate = $validated['startDate'];
+        $endDate   = $validated['endDate'];
+
+        $records = Client::query()
+            ->with(['appointments', 'user:id,nom_utilisateur','prestations'])
+            ->withCount('prestations')
+            ->whereBetween('created_at', [
+                $startDate . ' 00:00:00',
+                $endDate . ' 23:59:59',
+            ])
+            ->orderBy('nomcomplet_client', 'asc')
+            ->get();
+
+        if ($records->isEmpty()) {
+            return response()->json([
+                'message' => 'Aucune donnée trouvée.'
+            ], 404);
+        }
+
+        $centre = Centre::with(['medias' => function ($q) {
+            $q->where('name', 'logo');
+        }])->find($centreId);
+
+        $media = $centre?->medias->first();
+
+        $data = [
+            'result' => $records,
+            'logo'   => $media ? 'storage/' . $media->path . '/' . $media->filename : '',
+            'centre' => $centre,
+            'start'  => $startDate,
+            'end'    => $endDate,
+        ];
+
+        $fileName   = strtoupper('registre-medecine-generale-' . now()->format('YmdHis')) . '.pdf';
+        $folderPath = 'storage/registres-medecine-generale';
+        $filePath   = $folderPath . '/' . $fileName;
+
+        if (!is_dir($folderPath)) {
+            mkdir($folderPath, 0755, true);
+        }
+
+        save_browser_shot_pdf(
+            view: 'pdfs.registres.medecine-generale',
+            data: $data,
+            folderPath: $folderPath,
+            path: $filePath,
+            margins: [5, 5, 5, 5],
+            footer: 'pdfs.reports.factures.footer',
+            format: 'A5',
+        );
+
+        if (!file_exists($filePath)) {
+            return response()->json([
+                'message' => 'Le fichier PDF n\'a pas été généré.'
+            ], 500);
+        }
+
+        $base64 = base64_encode(file_get_contents($filePath));
+
+        return response()->json([
+            'result'   => $records,
+            'base64'   => $base64,
+            'url'      => $filePath,
+            'filename' => $fileName,
+        ], 200);
+    }
 }
