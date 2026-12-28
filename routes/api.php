@@ -675,7 +675,7 @@ Route::middleware(['activity'])->group(function () {
 
         Route::post('/prestations/examens/status', [ResultController::class, 'status']);
         Route::post('/prestations/examens/validate', [ResultController::class, 'validate']);
-        Route::post('/prestations/examens/cancel', [ResultController::class, 'cancel']);
+        Route::post('/results/examens/cancel', [ResultController::class, 'cancel']);
         Route::apiResource('results', ResultController::class)->only(['store', 'index']);
         Route::get('/prestations/deleted/print', [PrestationController::class, 'print_deleted_prestations']);
 
