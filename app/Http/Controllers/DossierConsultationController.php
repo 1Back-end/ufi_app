@@ -74,12 +74,6 @@ class DossierConsultationController extends Controller
                     ?? Consultant::where('id', $user->id)->value('id'))
                 : null;
 
-            Log::info('DossierConsultation@index', [
-                'user_id' => $user->id,
-                'has_own' => $hasOwn,
-                'has_created' => $hasCreated,
-                'consultant_id' => $consultantId,
-            ]);
 
             $query->where(function ($scopeQ) use ($hasOwn, $hasCreated, $consultantId, $user) {
                 $applied = false;

@@ -179,6 +179,15 @@ class RendezVous extends Model
     {
         return $this->belongsTo(Client::class, 'patient_id');
     }
+    public function diagnostics_patients()
+    {
+        return $this->hasMany(DiagnosticPatient::class, 'appointments_id');
+    }
+
+    public function bilans_patients()
+    {
+        return $this->hasMany(BilanPatient::class, 'appointments_id');
+    }
 
 
 
