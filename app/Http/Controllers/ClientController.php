@@ -6,11 +6,13 @@ use App\DTO\ClientFilterData;
 use App\Enums\StatusClient;
 use App\Exports\ClientsExport;
 use App\Http\Requests\ClientRequest;
+use App\Models\BilanPatient;
 use App\Models\CampagneFacture;
 use App\Models\Centre;
 use App\Models\Client;
 use App\Models\ClientArchive;
 use App\Models\ConventionAssocie;
+use App\Models\DiagnosticPatient;
 use App\Models\PatientArchive;
 use App\Models\Prefix;
 use App\Models\Prestation;
@@ -658,6 +660,12 @@ class ClientController extends Controller
         }
     }
 
+    /**
+     * @return JsonResponse
+     *
+     * @permission ClientController::registreGeneraliste
+     * @permission_desc Imprimer le registre de la médecine générale
+     */
     public function registreGeneraliste(Request $request)
     {
         $centreId = $request->header('centre');
@@ -672,16 +680,19 @@ class ClientController extends Controller
             'endDate'   => ['required', 'date', 'after_or_equal:startDate'],
         ]);
 
-        $startDate = $validated['startDate'];
-        $endDate   = $validated['endDate'];
+        $startAt = \Carbon\Carbon::parse($validated['startDate'])->startOfDay();
+        $endAt   = \Carbon\Carbon::parse($validated['endDate'])->endOfDay();
 
         $records = Client::query()
-            ->with(['appointments', 'user:id,nom_utilisateur','prestations'])
-            ->withCount('prestations')
-            ->whereBetween('created_at', [
-                $startDate . ' 00:00:00',
-                $endDate . ' 23:59:59',
+            ->with([
+                'user:id,nom_utilisateur',
+                'prestations',
+                'appointments' => function ($q) {
+                    $q->orderByDesc('dateheure_rdv');
+                },
             ])
+            ->withCount('prestations')
+            ->whereBetween('created_at', [$startAt, $endAt])
             ->orderBy('nomcomplet_client', 'asc')
             ->get();
 
@@ -690,6 +701,65 @@ class ClientController extends Controller
                 'message' => 'Aucune donnée trouvée.'
             ], 404);
         }
+
+        $appointmentIds = $records
+            ->flatMap(fn ($client) => $client->appointments?->pluck('id') ?? collect())
+            ->unique()
+            ->values();
+
+        $diagnosticsByAppointment = $appointmentIds->isEmpty()
+            ? collect()
+            : DiagnosticPatient::query()
+                ->whereIn('appointments_id', $appointmentIds)
+                ->orderByDesc('created_at')
+                ->get()
+                ->groupBy('appointments_id');
+
+        $bilansByAppointment = $appointmentIds->isEmpty()
+            ? collect()
+            : BilanPatient::query()
+                ->whereIn('appointments_id', $appointmentIds)
+                ->orderByDesc('created_at')
+                ->get()
+                ->groupBy('appointments_id');
+
+        $records->each(function ($client) use (
+            $diagnosticsByAppointment,
+            $bilansByAppointment,
+            $startAt,
+            $endAt
+        ) {
+            $aptIds = $client->appointments?->pluck('id') ?? collect();
+
+            $diagnosticsInRange = $aptIds
+                ->flatMap(fn ($id) => $diagnosticsByAppointment->get($id, collect()))
+                ->filter(fn ($d) => $d->created_at && $d->created_at->between($startAt, $endAt))
+                ->sortBy('created_at')
+                ->values();
+
+            $bilansInRange = $aptIds
+                ->flatMap(fn ($id) => $bilansByAppointment->get($id, collect()))
+                ->filter(fn ($b) => $b->created_at && $b->created_at->between($startAt, $endAt))
+                ->sortBy('created_at')
+                ->values();
+
+            if ($diagnosticsInRange->isEmpty()) {
+                $diagnosticsInRange = $aptIds
+                    ->flatMap(fn ($id) => $diagnosticsByAppointment->get($id, collect()))
+                    ->sortBy('created_at')
+                    ->values();
+            }
+
+            if ($bilansInRange->isEmpty()) {
+                $bilansInRange = $aptIds
+                    ->flatMap(fn ($id) => $bilansByAppointment->get($id, collect()))
+                    ->sortBy('created_at')
+                    ->values();
+            }
+
+            $client->setAttribute('registre_diagnostics', $diagnosticsInRange);
+            $client->setAttribute('registre_bilans', $bilansInRange);
+        });
 
         $centre = Centre::with(['medias' => function ($q) {
             $q->where('name', 'logo');
@@ -701,8 +771,8 @@ class ClientController extends Controller
             'result' => $records,
             'logo'   => $media ? 'storage/' . $media->path . '/' . $media->filename : '',
             'centre' => $centre,
-            'start'  => $startDate,
-            'end'    => $endDate,
+            'start'  => $validated['startDate'],
+            'end'    => $validated['endDate'],
         ];
 
         $fileName   = strtoupper('registre-medecine-generale-' . now()->format('YmdHis')) . '.pdf';

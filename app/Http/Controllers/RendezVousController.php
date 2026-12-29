@@ -10,9 +10,11 @@ use App\Enums\RendezVousType;
 use App\Enums\TypePrestation;
 use App\Exports\PrisesEnChargeExport;
 use App\Exports\RendezVousExport;
+use App\Models\BilanPatient;
 use App\Models\Centre;
 use App\Models\Consultant;
 use App\Models\ConsultantDisponibilite;
+use App\Models\DiagnosticPatient;
 use App\Models\DossierConsultation;
 use App\Models\OpsTblRapportConsultation;
 use App\Models\RendezVous;
@@ -142,6 +144,45 @@ class RendezVousController extends Controller
         return response()->json([
             'data' => $parametres
         ]);
+    }
+
+    public function derniersDiagnostics($clientId)
+    {
+        $diagnostics = DiagnosticPatient::with([
+            'appointment:id,code,dateheure_rdv',
+            'creator:id,email,nom_utilisateur',
+            'updater:id,email,nom_utilisateur',
+        ])
+            ->whereHas('appointment', function ($query) use ($clientId) {
+                $query->where('client_id', $clientId);
+            })
+            ->whereNull('deleted_at')
+            ->latest('created_at')
+            ->take(5)
+            ->get();
+
+        return response()->json([
+            'data' => $diagnostics,
+        ]);
+    }
+
+    public function derniersBilans($clientId)
+    {
+        $bilans = BilanPatient::with([
+            'appointment:id,code,dateheure_rdv,client_id',
+            'creator:id,email,nom_utilisateur',
+            'updater:id,email,nom_utilisateur',
+        ])
+            ->whereHas('appointment', function ($query) use ($clientId) {
+                $query->where('client_id', $clientId);
+            })
+            ->orderByDesc('created_at')
+            ->limit(5)
+            ->get();
+
+        return response()->json([
+            'data' => $bilans,
+        ], 200);
     }
 
     /**
@@ -389,7 +430,6 @@ class RendezVousController extends Controller
             }
         }
 
-        // Vérification de la disponibilité du consultant
         if (!empty($validatedData['day_of_week'])) {
             $dayValue = $validatedData['day_of_week'];
             $time = $validatedData['appointment_time'] ?? null;
@@ -947,6 +987,93 @@ class RendezVousController extends Controller
             'success' => true,
             'data' => $rapports,
         ]);
+    }
+
+
+    /**
+     * Display a listing of the resource.
+     *
+     * @permission RendezVousController::storeDiagnostic
+     * @permission_desc Enregistrer le diagnostic d'un patient
+     */
+    public function storeDiagnostic(Request $request)
+    {
+        $validated = $request->validate([
+            'appointments_id' => ['required', 'integer', 'exists:appointments,id'],
+            'description'     => ['required', 'string', 'max:5000'],
+        ]);
+
+        try {
+            DB::beginTransaction();
+
+            $diagnostic = DiagnosticPatient::create([
+                'appointments_id' => $validated['appointments_id'],
+                'description'     => trim($validated['description']),
+            ]);
+
+            DB::commit();
+
+            $diagnostic->load([
+                'appointment:id,code,dateheure_rdv,client_id',
+                'creator:id,email,nom_utilisateur',
+                'updater:id,email,nom_utilisateur',
+            ]);
+
+            return response()->json([
+                'message' => __('Diagnostic enregistré avec succès.'),
+                'data'    => $diagnostic,
+            ], 201);
+        } catch (\Throwable $e) {
+            DB::rollBack();
+
+            return response()->json([
+                'message' => __("Erreur lors de l'enregistrement du diagnostic."),
+                'error'   => config('app.debug') ? $e->getMessage() : null,
+            ], 500);
+        }
+    }
+
+    /**
+     * Display a listing of the resource.
+     *
+     * @permission RendezVousController::storeBilan
+     * @permission_desc Enregistrer le bilan d'un patient
+     */
+    public function storeBilan(Request $request)
+    {
+        $validated = $request->validate([
+            'appointments_id' => ['required', 'integer', 'exists:appointments,id'],
+            'description'     => ['required', 'string', 'max:5000'],
+        ]);
+
+        try {
+            DB::beginTransaction();
+
+            $bilan = BilanPatient::create([
+                'appointments_id' => $validated['appointments_id'],
+                'description'     => trim($validated['description']),
+            ]);
+
+            DB::commit();
+
+            $bilan->load([
+                'appointment:id,code,dateheure_rdv,client_id',
+                'creator:id,email,nom_utilisateur',
+                'updater:id,email,nom_utilisateur',
+            ]);
+
+            return response()->json([
+                'message' => __('Bilan enregistré avec succès.'),
+                'data'    => $bilan,
+            ], 201);
+        } catch (\Throwable $e) {
+            DB::rollBack();
+
+            return response()->json([
+                'message' => __("Erreur lors de l'enregistrement du bilan."),
+                'error'   => config('app.debug') ? $e->getMessage() : null,
+            ], 500);
+        }
     }
 
 

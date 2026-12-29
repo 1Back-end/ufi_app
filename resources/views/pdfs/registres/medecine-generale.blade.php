@@ -160,6 +160,19 @@
                         ?? (isset($client->prestations) ? $client->prestations->count() : 0);
 
                     $statutPatient = $prestationsCount > 1 ? 'AP' : 'NP';
+
+                    $diagnosticsList = collect(data_get($client, 'registre_diagnostics', []))
+                    ->map(fn ($item) => is_object($item) ? ($item->description ?? null) : data_get($item, 'description', $item))
+                    ->map(fn ($text) => trim((string) $text))
+                    ->filter(fn ($text) => $text !== '')
+                    ->values();
+
+                $bilansList = collect(data_get($client, 'registre_bilans', []))
+                    ->map(fn ($item) => is_object($item) ? ($item->description ?? null) : data_get($item, 'description', $item))
+                    ->map(fn ($text) => trim((string) $text))
+                    ->filter(fn ($text) => $text !== '')
+                    ->values();
+
                 @endphp
                 <tr>
                     <td>{{ $index + 1 }}</td>
@@ -192,8 +205,32 @@
                         @endif
                     </td>
                     <td>/</td>
-                    <td>/</td>
-                    <td>/</td>
+                    <td class="text-start" style="word-break: break-word; vertical-align: top;">
+                        @if($diagnosticsList->isNotEmpty())
+                            <ul class="list-unstyled mb-0">
+                                @foreach($diagnosticsList as $diagDesc)
+                                    <li class="{{ !$loop->last ? 'border-bottom pb-1 mb-1' : '' }}">
+                                        {{ $diagDesc }}
+                                    </li>
+                                @endforeach
+                            </ul>
+                        @else
+                            /
+                        @endif
+                    </td>
+                    <td class="text-start" style="word-break: break-word; vertical-align: top;">
+                        @if($bilansList->isNotEmpty())
+                            <ul class="list-unstyled mb-0">
+                                @foreach($bilansList as $bilanDesc)
+                                    <li class="{{ !$loop->last ? 'border-bottom pb-1 mb-1' : '' }}">
+                                        {{ $bilanDesc }}
+                                    </li>
+                                @endforeach
+                            </ul>
+                        @else
+                            /
+                        @endif
+                    </td>
                     <td>{{ $client->nom_assure_principale_cli ?: '/' }}</td>
                     <td><strong>{{ $statutPatient }}</strong></td>
                 </tr>
