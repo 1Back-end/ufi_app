@@ -53,91 +53,85 @@ class ExtractPermissions extends Command
             'category' => 'Gestion des caisses',
             'modules' => ['Gestion des caisses'],
         ],
-
         'view_access_amount_for_open_caisses' => [
             'description' => 'Afficher le solde d\'ouverture des caisses',
-            'category' => 'Permissions supplémentaires',
-            'modules' => ['Gestion des caisses','Autres Modules','Gestion du laboratoire'],
+            'category' => 'Gestion des caisses',
+            'modules' => ['Gestion des caisses'],
         ],
         'view_access_for_prestations_and_facturations' => [
             'description' => 'Afficher le menu principal de gestion des prestations et des facturations',
-            'category' => 'Permissions supplémentaires',
-            'modules' => ['Gestion des prestations','Autres Modules','Gestion du laboratoire'],
+            'category' => 'Gestion des prestations',
+            'modules' => ['Gestion des prestations'],
         ],
         'view_access_for_campagnes' => [
             'description' => 'Afficher le menu principal de gestion des campagnes',
-            'category' => 'Permissions supplémentaires',
-            'modules' => ['Gestion des prestations','Autres Modules','Gestion du laboratoire'],
+            'category' => 'Gestion des campagnes',
+            'modules' => ['Gestion des prestations','Gestion du laboratoire'],
         ],
         'view_resultats_for_campagnes' => [
             'description' => 'Afficher les resultats de la campagne',
-            'category' => 'Permissions supplémentaires',
-            'modules' => ['Gestion des prestations','Autres Modules','Gestion du laboratoire'],
+            'category' => 'Gestion des campagnes',
+            'modules' => ['Gestion des prestations','Gestion du laboratoire'],
         ],
         'view_access_for_first_settings_of_systems' => [
             'description' => 'Afficher le menu principal des paramètres applicatifs',
-            'category' => 'Permissions supplémentaires',
-            'modules' => ['Paramètres Applicatifs','Autres Modules'],
+            'category' => 'Paramètres Applicatifs',
+            'modules' => ['Paramètres Applicatifs'],
         ],
         'view_access_for_first_settings_of_facturations' => [
             'description' => 'Afficher le menu principal des paramètres de facturations',
             'category' => 'Permissions supplémentaires',
-            'modules' => ['Paramètres Facturations','Autres Modules'],
+            'modules' => ['Paramètres Facturations'],
         ],
         'view_access_for_first_settings_of_laboratoire' => [
             'description' => 'Afficher le menu principal de saisie des résultats du laboratoire',
             'category' => 'Gestion du laboratoire',
-            'modules' => ['Gestion du laboratoire','Autres Modules'],
+            'modules' => ['Gestion du laboratoire'],
         ],
         'view_access_for_assurance' => [
-            'description' => 'Afficher le menu principal des assurances',
-            'category' => 'Permissions supplémentaires',
-            'modules' => ['Gestion des prestations','Autres Modules'],
+            'description' => 'Afficher le menu principal des assurances et des prises en charges',
+            'category' => 'Gestion des assurances',
+            'modules' => ['Gestion des prestations'],
         ],
         'view_access_for_g_stocks' => [
             'description' => 'Afficher le menu principal de gestions des stocks',
             'category' => 'Permissions supplémentaires',
-            'modules' => ['Gestion des stocks','Autres Modules'],
-        ],
-        'actions_caisses_users' => [
-            'description' => 'Gérer les actions des utilisateurs sur les caisses',
-            'category' => 'Permissions supplémentaires',
-            'modules' => ['Gestion des caisses','Autres Modules'],
+            'modules' => ['Gestion des stocks'],
         ],
         'view_all_caisses' => [
             'description' => 'Accéder à la liste de toute les caisses',
-            'category' => 'Permissions supplémentaires',
-            'modules' => ['Gestion des caisses','Autres Modules'],
+            'category' => 'Gestion des caisses',
+            'modules' => ['Gestion des caisses'],
         ],
         'view_my_caisses' => [
             'description' => 'Donner la possibilité à un utilisateur de voir ces caisses',
-            'category' => 'Permissions supplémentaires',
+            'category' => 'Gestion des caisses',
             'modules' => ['Gestion des caisses','Autres Modules'],
         ],
         'view_all_sessions_caisses' => [
-            'description' => 'Accéder à toutes les sessions de caisses par centre',
-            'category' => 'Permissions supplémentaires',
-            'modules' => ['Gestion des caisses','Autres Modules'],
+            'description' => 'Accéder à toutes les sessions de caisses',
+            'category' => 'Gestion des sessions caisses',
+            'modules' => ['Gestion des caisses'],
         ],
         'view_my_sessions_caisses' => [
             'description' => 'Donner la possibilité à un utilisateur de voir ces sessions de caisses',
-            'category' => 'Permissions supplémentaires',
-            'modules' => ['Gestion des caisses','Autres Modules'],
+            'category' => 'Gestion des sessions caisses',
+            'modules' => ['Gestion des caisses'],
         ],
         'view_all_transferts' => [
-            'description' => 'Accéder à tous mes transferts de caisses',
-            'category' => 'Permissions supplémentaires',
-            'modules' => ['Gestion des caisses','Autres Modules'],
+            'description' => 'Afficher la liste de tous les transferts de caisses',
+            'category' => 'Gestion des sessions caisses',
+            'modules' => ['Gestion des caisses'],
         ],
         'view_my_transferts' => [
             'description' => 'Donner la possiblité à un utilisateur de voir ces transferts de caisses',
-            'category' => 'Permissions supplémentaires',
-            'modules' => ['Gestion des caisses','Autres Modules'],
+            'category' => 'Gestion des sessions caisses',
+            'modules' => ['Gestion des caisses'],
         ],
         'ActionClient' => [
             'description' => 'Accéder à toute les actions des clients',
-            'category' => 'Permissions supplémentaires',
-            'modules' => ['Gestion des prestations','Autres Modules'],
+            'category' => 'Gestion des clients',
+            'modules' => ['Gestion des prestations'],
         ],
         'Authorizations' => [
             'description' => 'Paramètres d\'autorisations' ,
@@ -149,65 +143,50 @@ class ExtractPermissions extends Command
             'category' => 'Permissions supplémentaires',
             'modules' => ['Gestion des rapports','Paramètres Applicatifs','Gestion des prestations','Paramètres Facturations','Autres Modules','Gestion des caisses','Gestion des stocks','Gestion du laboratoire'],
         ],
-        'ReportAccess' => [
-            'description' => 'Afficher le menu des rapports de factures',
-            'category' => 'Permissions supplémentaires',
-            'modules' => ['Gestion des rapports','Autres Modules'],
-        ],
-        'OthersReports' => [
-            'description' => 'Afficher le menu principal des rapports supplémentaires',
-            'category' => 'Permissions supplémentaires',
-            'modules' => ['Gestion des rapports','Autres Modules'],
-        ],
         'ConfigurationsRendezVous' => [
-            'description' => 'Afficher le menu principal des rendez vous',
+            'description' => 'Afficher le menu principal des rendez-vous',
             'category' => 'Gestion des rendez vous',
-            'modules' => ['Gestion des prestations','Autres Modules'],
-        ],
-        'ELC' => [
-            'description' => 'Afficher le menu principal des éléments courants',
-            'category' => 'Permissions supplémentaires',
-            'modules' => ['Paramètres Applicatifs','Autres Modules'],
+            'modules' => ['Gestion des prestations'],
         ],
         'view_access_for_first_config_of_laboratoire' => [
             'description' => 'Afficher le menu principal des configurations du laboratoire',
-            'category' => 'Permissions supplémentaires',
-            'modules' => ['Gestion du laboratoire','Autres Modules'],
+            'category' => 'Gestion du laboratoire',
+            'modules' => ['Gestion du laboratoire'],
         ],
         'view_access_for_order_number' => [
             'description' => 'Afficher le numéro d\'ordre des consultants',
             'category' => 'Gestion des consultants',
-            'modules' => ['Gestion du laboratoire','Autres Modules','Gestion des prestations'],
+            'modules' => ['Gestion des prestations'],
         ],
         'view_access_for_nb_prestations' => [
             'description' => 'Afficher le nombre de prestations des consultants',
             'category' => 'Gestion des consultants',
-            'modules' => ['Gestion du laboratoire', 'Autres Modules','Gestion des prestations'],
+            'modules' => ['Gestion des prestations'],
         ],
         'view_consultants_to_pay' => [
             'description' => 'Afficher tous les consultants devant être payés',
             'category' => 'Gestion des consultants',
-            'modules' => ['Gestion du laboratoire', 'Autres Modules','Gestion des prestations'],
+            'modules' => ['Gestion des prestations'],
         ],
         'view_and_update_prestations' => [
             'description' => 'Consulter et mettre à jour les prestations effectuées par les consultants',
             'category' => 'Gestion des prestations',
-            'modules' => ['Gestion du laboratoire', 'Autres Modules', 'Gestion des prestations'],
+            'modules' => ['Gestion des prestations'],
         ],
         'process_secretary_payment' => [
-            'description' => 'Effectuer ou afficher les paiements par la secrétaire',
+            'description' => 'Effectuer ou afficher les paiements des consultants par la secrétaire',
             'category' => 'Gestion des consultants',
-            'modules' => ['Gestion du laboratoire', 'Autres Modules','Gestion des prestations'],
+            'modules' => ['Gestion des prestations'],
         ],
         'VIEW_ACCESS_FOR_RENDEZ_VOUS' => [
             'description' => "Afficher le bouton de traitement des dossiers des patients",
             'category' => 'Gestion des dossiers de consultations',
-            'modules' => ['Gestion des prestations','Autres Modules'],
+            'modules' => ['Gestion des prestations'],
         ],
         'CANCEL_VALIDATION_FOR_EXAMNS' => [
             'description' => 'Dévalider la saisie des examens de laboratoire après avoir validé ou imprimé',
             'category'    => "Gestion des résultats d'examens",
-            'modules'     => ['Gestion du laboratoire', 'Autres Modules'],
+            'modules'     => ['Gestion du laboratoire'],
         ],
         'VIEW_DATA_FOR_DASHBOARD' => [
             'description' => 'Afficher et consulter le tableau de bord global et ses indicateurs',
@@ -217,12 +196,12 @@ class ExtractPermissions extends Command
         'VIEW_DATA_FOR_CONSULTANTS' => [
             'description' => 'Accéder au menu principal des consultants',
             'category'    => "Gestion des consultants",
-            'modules'     => ['Gestion des prestations','Gestion du laboratoire'],
+            'modules'     => ['Gestion des prestations'],
         ],
         'VIEW_DATA_FOR_CLIENTS' => [
             'description' => 'Accéder au menu principal des clients',
-            'category'    => "Permissions supplémentaires",
-            'modules'     => ['Gestion des prestations','Autres Modules','Gestion du laboratoire'],
+            'category'    => "Gestion des clients",
+            'modules'     => ['Gestion des prestations'],
         ],
         'ActionCentre' => [
             'description' => 'Accéder au menu actions du menu de gestion des centres',
@@ -232,27 +211,27 @@ class ExtractPermissions extends Command
         'view_all_rdv_consultants' => [
             'description' => 'Afficher la liste de tous les rendez-vous (accès global)',
             'category'    => 'Gestion des rendez vous',
-            'modules'     => ['Gestion des prestations', 'Autres Modules'],
+            'modules'     => ['Gestion des prestations'],
         ],
         'view_own_rdv_consultant' => [
             'description' => 'Afficher uniquement les rendez-vous propres au consultant connecté',
             'category'    => 'Gestion des rendez vous',
-            'modules'     => ['Gestion des prestations', 'Autres Modules'],
+            'modules'     => ['Gestion des prestations'],
         ],
         'view_secretary_rdv_consultant' => [
             'description' => 'Afficher uniquement les rendez-vous créés par la secrétaire connectée',
             'category'    => 'Gestion des rendez vous',
-            'modules'     => ['Gestion des prestations', 'Autres Modules'],
+            'modules'     => ['Gestion des prestations'],
         ],
         'view_factures-regulate-batch-assurance' => [
             'description' => 'Afficher et régler les factures de prises en charge des assurances',
             'category'    => 'Gestion des prestations',
-            'modules'     => ['Gestion des prestations', 'Autres Modules'],
+            'modules'     => ['Gestion des prestations'],
         ],
         'view_factures-regulate-batch-client-associe' => [
             'description' => 'Afficher et régler les factures des clients associés',
             'category'    => 'Gestion des prestations',
-            'modules'     => ['Gestion des prestations', 'Autres Modules'],
+            'modules'     => ['Gestion des prestations'],
         ],
     ];
 
@@ -264,11 +243,9 @@ class ExtractPermissions extends Command
         $systemUser = User::where('login', 'SYSTEM')->first();
         $systemId = $systemUser?->id ?? 1;
         $superAdminRole = Role::find(1);
-
-        // 🟢 Récupérer tous les centres pour les lier automatiquement aux permissions
         $centres = \App\Models\Centre::all();
 
-        // 1️⃣ Extraction depuis les contrôleurs
+
         foreach ($this->getControllers($controllersPath) as $controller) {
             $this->extractPermissionsFromController($controller, $permissions);
         }
@@ -277,13 +254,11 @@ class ExtractPermissions extends Command
 
         $validPermissions = [];
 
-        // 🔁 Fonction interne pour éviter duplication
         $syncPermission = function ($name, $data) use (&$validPermissions, $systemId, $superAdminRole, $centres) {
 
             $categoryName = $data['category'] ?? 'Autres';
             $modules = $data['modules'] ?? [$this->defaultManualModule ?? 'AUTRES MODULES'];
 
-            // ✅ Catégorie
             $category = PermissionCategory::firstOrCreate(
                 ['name' => $categoryName],
                 [
@@ -293,7 +268,6 @@ class ExtractPermissions extends Command
                 ]
             );
 
-            // ✅ Permission
             $permission = Permission::updateOrCreate(
                 ['name' => $name],
                 [
@@ -366,7 +340,6 @@ class ExtractPermissions extends Command
             }
         }
 
-        // Traitement sécurisé des permissions manuelles
         $manuals = property_exists($this, 'manualPermissions') ? $this->manualPermissions : [];
         if (!empty($manuals)) {
             foreach ($manuals as $name => $data) {
@@ -382,7 +355,7 @@ class ExtractPermissions extends Command
             ->whereNotIn('name', $validPermissions)
             ->get()
             ->each(function ($permission) {
-                $permission->modules()->detach(); // important
+                $permission->modules()->detach();
                 if (method_exists($permission, 'centres')) {
                     $permission->centres()->detach();
                 }
@@ -403,7 +376,6 @@ class ExtractPermissions extends Command
                 $this->warn("🗑️ Module supprimé : {$module->name}");
             });
 
-        // 🟢 Sécurité globale finale : Rattache toutes les permissions existantes (ex: ActionCentre) aux centres si ce n'est pas fait
         $allPermissions = Permission::all();
         foreach ($allPermissions as $p) {
             $centreSyncData = [];
@@ -439,7 +411,6 @@ class ExtractPermissions extends Command
             $modules = ['AUTRES MODULES'];
         }
 
-        // Parcours des méthodes publiques
         foreach ($reflection->getMethods(\ReflectionMethod::IS_PUBLIC) as $method) {
             $docComment = $method->getDocComment();
             if (!$docComment) continue;
@@ -452,7 +423,7 @@ class ExtractPermissions extends Command
                     'permission'      => $permission,
                     'permission_desc' => $permissionDesc,
                     'category'        => $category,
-                    'modules'         => $modules, // tableau de modules
+                    'modules'         => $modules,
                 ];
             }
         }

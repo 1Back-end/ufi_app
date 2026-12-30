@@ -8,6 +8,7 @@ use App\Models\Approvisionnement;
 use App\Models\ApprovisionnementConditionnement;
 use App\Models\LotProduit;
 use App\Models\LotProduitConditionnement;
+use App\Models\Product;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -34,7 +35,7 @@ class LotProductController extends Controller
         $perPage = $request->input('limit', 25);
         $page = $request->input('page', 1);
 
-        $query = LotProduit::with(["creator", "updater", "produit","emplacement","fournisseur","conditionnements.packaging"]);
+        $query = LotProduit::with(["creator", "updater", "produit","emplacement","fournisseur","conditionnements.packaging",'manufacturer']);
 
         if ($days = $request->input('expiring_within_days')) {
             $thresholdDate = Carbon::now()->addDays((int)$days)->toDateString();
@@ -133,31 +134,36 @@ class LotProductController extends Controller
         $auth = auth()->user();
 
         $validator = Validator::make($request->all(), [
-            'fournisseur_id'       => 'required|exists:fournisseurs,id',
-            'numero_bon_livraison' => 'nullable|string|max:255',
-            'date_bon_livraison'   => 'required|date',
+            'fournisseur_id'           => 'required|exists:fournisseurs,id',
+            'numero_bon_livraison'     => 'nullable|string|max:255',
+            'date_bon_livraison'       => 'required|date',
+            'date_reception_effective' => 'nullable|date',
 
-            'items'                              => 'required|array|min:1',
-            'items.*.id_produit'                 => 'required|exists:products,id',
-            'items.*.quantite'                   => 'required|integer|min:1',
-            'items.*.pu'                         => 'required|numeric|min:0',
-            'items.*.pt'                         => 'nullable|numeric|min:0', // Ajout validation PT global optionnel si besoin
-            'items.*.date_peremption'            => 'required|date|after:today',
-            'items.*.id_emplacement'             => 'required|exists:emplacements_products,id',
+            'items'                                => 'required|array|min:1',
+            'items.*.id_produit'                   => 'required|exists:products,id',
+            'items.*.manufacturer_id'              => 'nullable|exists:product_manufacturers,id',
+            'items.*.numero_lot'                   => 'nullable|string|max:255',
+            'items.*.notes'                        => 'nullable|string',
+            'items.*.quantite'                     => 'required|string|max:100',
+            'items.*.pu'                           => 'required|numeric|min:0',
+            'items.*.pt'                           => 'nullable|numeric|min:0',
+            'items.*.date_peremption'              => 'required|date|after:today',
+            'items.*.id_emplacement'               => 'required|exists:emplacements_products,id',
 
-            'items.*.conditionnements'           => 'required|array|min:1',
-            'items.*.conditionnements.*.id'      => 'required|exists:packagings,id',
-            'items.*.conditionnements.*.quantite'=> 'required|numeric|min:0.01',
-            'items.*.conditionnements.*.price'   => 'nullable|numeric|min:0',
-            'items.*.conditionnements.*.pt'      => 'nullable|numeric|min:0', // <--- Ajout de la validation pour le 'pt' du conditionnement
+            'items.*.conditionnements'             => 'required|array|min:1',
+            'items.*.conditionnements.*.id'        => 'required|exists:packagings,id',
+            'items.*.conditionnements.*.quantite'  => 'required|numeric|min:0.01',
+            'items.*.conditionnements.*.price'     => 'nullable|numeric|min:0',
+            'items.*.conditionnements.*.pt'        => 'nullable|numeric|min:0',
         ], [
-            'fournisseur_id.required'            => 'Le fournisseur est obligatoire.',
-            'fournisseur_id.exists'              => 'Le fournisseur sélectionné est invalide.',
-            'items.required'                     => 'Veuillez ajouter au moins un produit.',
-            'items.*.id_produit.exists'          => 'Un produit sélectionné est invalide.',
-            'items.*.id_emplacement.exists'      => 'Un emplacement sélectionné est invalide.',
-            'items.*.date_peremption.after'      => 'La date de péremption doit être supérieure à aujourd\'hui.',
-            'items.*.conditionnements.required'  => 'Chaque produit doit comporter au moins un conditionnement.',
+            'fournisseur_id.required'           => 'Le fournisseur est obligatoire.',
+            'fournisseur_id.exists'             => 'Le fournisseur sélectionné est invalide.',
+            'items.required'                    => 'Veuillez ajouter au moins un produit.',
+            'items.*.id_produit.exists'         => 'Un produit sélectionné est invalide.',
+            'items.*.manufacturer_id.exists'    => 'Le fabricant sélectionné est invalide.',
+            'items.*.id_emplacement.exists'     => 'Un emplacement sélectionné est invalide.',
+            'items.*.date_peremption.after'     => 'La date de péremption doit être supérieure à aujourd\'hui.',
+            'items.*.conditionnements.required' => 'Chaque produit doit comporter au moins un conditionnement.',
         ]);
 
         if ($validator->fails()) {
@@ -169,8 +175,10 @@ class LotProductController extends Controller
         }
 
         $numeroBonLivraison = $request->filled('numero_bon_livraison')
-            ? $request->numero_bon_livraison
+            ? trim($request->numero_bon_livraison)
             : 'BL-' . Carbon::now()->format('YmdHis');
+
+        $dateReception = $request->date_reception_effective ?? $request->date_bon_livraison;
 
         DB::beginTransaction();
 
@@ -179,33 +187,49 @@ class LotProductController extends Controller
             $createdApprovisionnements = [];
 
             foreach ($request->items as $item) {
-
-                $nextId = (LotProduit::max('id') ?? 0) + 1;
-                $prefixLot = 'LOT-' . str_pad($nextId, 5, '0', STR_PAD_LEFT);
+                $rawQuantite = trim((string) $item['quantite']);
 
                 $dateFormatted = Carbon::parse($item['date_peremption'])->format('Ymd');
-                $numeroLotFabricant = "{$prefixLot}-{$item['id_produit']}-{$dateFormatted}";
+                $lotSaisi = isset($item['numero_lot']) ? trim((string) $item['numero_lot']) : '';
+
+                if ($lotSaisi !== '') {
+                    $numeroLotFabricant = $lotSaisi;
+                } else {
+                    $nextId = (LotProduit::max('id') ?? 0) + 1;
+                    $prefixLot = 'LOT-' . str_pad($nextId, 5, '0', STR_PAD_LEFT);
+                    $numeroLotFabricant = "{$prefixLot}-{$item['id_produit']}-{$dateFormatted}";
+                }
+
+                $manufacturerId = $item['manufacturer_id'] ?? null;
+                $notes = isset($item['notes']) && trim((string) $item['notes']) !== ''
+                    ? trim((string) $item['notes'])
+                    : null;
 
                 $lot = LotProduit::where('numero_lot_fabricant', $numeroLotFabricant)->first();
 
                 if ($lot) {
-                    $lot->quantite_actuelle += $item['quantite'];
-                    $lot->date_peremption    = $item['date_peremption'];
-                    $lot->date_reception     = $request->date_bon_livraison;
-                    $lot->id_emplacement     = $item['id_emplacement'];
-                    $lot->fournisseur_id     = $request->fournisseur_id;
-                    $lot->updated_by         = $auth->id;
+                    $lot->quantite_actuelle = $rawQuantite;
+                    $lot->date_peremption   = $item['date_peremption'];
+                    $lot->date_reception    = $dateReception;
+                    $lot->id_emplacement    = $item['id_emplacement'];
+                    $lot->fournisseur_id    = $request->fournisseur_id;
+                    $lot->manufacturer_id   = $manufacturerId ?? $lot->manufacturer_id;
+                    $lot->notes             = $notes ?? $lot->notes;
+                    $lot->updated_by        = $auth?->id;
                     $lot->save();
                 } else {
                     $lot = LotProduit::create([
                         'numero_lot_fabricant' => $numeroLotFabricant,
                         'date_peremption'      => $item['date_peremption'],
-                        'date_reception'       => $request->date_bon_livraison,
-                        'quantite_actuelle'    => $item['quantite'],
+                        'date_reception'       => $dateReception,
+                        'quantite_actuelle'    => $rawQuantite,
                         'id_produit'           => $item['id_produit'],
                         'id_emplacement'       => $item['id_emplacement'],
                         'fournisseur_id'       => $request->fournisseur_id,
-                        'created_by'           => $auth->id,
+                        'manufacturer_id'      => $manufacturerId,
+                        'notes'                => $notes,
+                        'created_by'           => $auth?->id,
+                        'updated_by'           => $auth?->id,
                     ]);
                 }
 
@@ -218,28 +242,27 @@ class LotProductController extends Controller
                         'quantite'              => $cond['quantite'],
                         'price'                 => $cond['price'] ?? null,
                         'pt'                    => $cond['pt'] ?? null,
-                        'created_by'            => $auth->id,
-                        'updated_by'            => $auth->id,
+                        'created_by'            => $auth?->id,
+                        'updated_by'            => $auth?->id,
                     ]);
                 }
 
-                if (isset($item['pu']) && $item['pu'] > 0) {
-                    \App\Models\Product::where('id', $item['id_produit'])->update([
-                        'price' => $item['pu']
+                if (isset($item['pu']) && (float) $item['pu'] > 0) {
+                    Product::where('id', $item['id_produit'])->update([
+                        'price' => $item['pu'],
                     ]);
                 }
 
-                // Gestion des approvisionnements (si conservée)
                 $approvisionnement = Approvisionnement::create([
                     'purchase_order_id' => null,
                     'product_id'        => $item['id_produit'],
                     'emplacement_id'    => $item['id_emplacement'],
                     'order_number'      => $numeroBonLivraison,
-                    'quantite_recue'    => $item['quantite'],
+                    'quantite_recue'    => $rawQuantite,
                     'batch_number'      => $numeroLotFabricant,
                     'expiration_date'   => $item['date_peremption'],
-                    'received_date'     => $request->date_bon_livraison,
-                    'created_by'        => $auth->id,
+                    'received_date'     => $dateReception,
+                    'created_by'        => $auth?->id,
                 ]);
 
                 $createdApprovisionnements[] = $approvisionnement;
@@ -254,9 +277,8 @@ class LotProductController extends Controller
                     'numero_bon_livraison' => $numeroBonLivraison,
                     'lots'                 => $createdLots,
                     'approvisionnements'   => $createdApprovisionnements,
-                ]
+                ],
             ], 201);
-
         } catch (\Throwable $e) {
             DB::rollBack();
 

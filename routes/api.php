@@ -295,6 +295,9 @@ Route::middleware(['activity'])->group(function () {
         Route::apiResource('emplacements_products',\App\Http\Controllers\EmplacementsProductController::class);
         Route::patch('emplacements_products/{id}/is_active', [\App\Http\Controllers\EmplacementsProductController::class, 'update_status']);
 
+        Route::apiResource('product_manufacturers',\App\Http\Controllers\ProductManufacturerController::class);
+        Route::patch('product_manufacturers/{id}/is_active', [\App\Http\Controllers\ProductManufacturerController::class, 'updateStatus']);
+
         Route::apiResource('products',ProduitController::class);
         Route::patch('products/{id}/is_active', [ProduitController::class, 'updateStatus']);
         Route::patch('/products/{id}/toggle_suspended', [ProduitController::class, 'updateSuspendedStatus']);
@@ -492,13 +495,6 @@ Route::middleware(['activity'])->group(function () {
         Route::get('/dashboard/solde_journalier_stats', [DashboardController::class, 'getSoldeJournalierStats']);
         Route::get('/dashboard/encaissements_curve_stats', [DashboardController::class, 'getEncaissementsCurveStats']);
         Route::get('/dashboard/encaissements_by_method_stats', [DashboardController::class, 'getEncaissementsByMethodStats']);
-
-
-
-
-
-
-
 
 
         Route::controller(OpsTblHospitalisationController::class)->prefix('hospitalisations')->group(function () {
