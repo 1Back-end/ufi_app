@@ -201,7 +201,7 @@ class ProduitController extends Controller
      */
     public function index(Request $request)
     {
-        $perPage = $request->input('limit', 25);
+        $perPage = $request->input('limit', 50);
         $page = $request->input('page', 1);
         $search = $request->input('search');
 

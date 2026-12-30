@@ -27,7 +27,10 @@ class LotProduit extends Model
         'updated_by',
         'fournisseur_id',
         'justification',
-        'centre_id'
+        'centre_id',
+        'manufacturer_id',
+        'patient_count',
+        'notes'
     ];
 
     protected $casts = [
@@ -39,12 +42,11 @@ class LotProduit extends Model
         'statut_calcule',
     ];
 
-    public function determinerStatut(int $joursSeuilPeremption = 30): string
+    public function determinerStatut(): string
     {
-        // On extrait la valeur numérique (ex: "6 x 5 ml" devient 6) pour vérifier le stock
-        $quantiteNumerique = intval($this->quantite_actuelle);
+        $quantite = trim((string) $this->quantite_actuelle);
 
-        if ($quantiteNumerique <= 0) {
+        if ($quantite !== '' && preg_match('/^\s*0+(?:[.,]0+)?(?:\s*[a-zA-Z%]+)?\s*$/', $quantite)) {
             return 'Épuisé';
         }
 
@@ -52,14 +54,14 @@ class LotProduit extends Model
             return 'Disponible';
         }
 
-        $datePeremption = $this->date_peremption->startOfDay();
+        $datePeremption = Carbon::parse($this->date_peremption)->startOfDay();
         $aujourdhui = Carbon::today();
 
-        if ($datePeremption->isPast()) {
+        if ($datePeremption->lt($aujourdhui)) {
             return 'Périmé';
         }
 
-        if ($datePeremption->lte($aujourdhui->copy()->addDays($joursSeuilPeremption))) {
+        if ($datePeremption->lte($aujourdhui->copy()->addDays(30))) {
             return 'Bientôt expiré';
         }
 
@@ -82,13 +84,10 @@ class LotProduit extends Model
     {
         return $this->belongsTo(EmplacementsProduct::class, 'id_emplacement');
     }
-
-
     public function creator()
     {
         return $this->belongsTo(User::class, 'created_by');
     }
-
     public function updater()
     {
         return $this->belongsTo(User::class, 'updated_by');
@@ -119,5 +118,9 @@ class LotProduit extends Model
     public function conditionnements()
     {
         return $this->hasMany(LotProduitConditionnement::class, 'lot_produit_id');
+    }
+    public function manufacturer()
+    {
+        return $this->belongsTo(ProductManufacturer::class, 'manufacturer_id');
     }
 }

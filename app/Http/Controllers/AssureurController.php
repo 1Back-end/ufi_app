@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Maatwebsite\Excel\Facades\Excel;
 use Illuminate\Support\Carbon;
+use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -119,15 +120,13 @@ class AssureurController extends Controller
      * @permission AssureurController::show
      * @permission_desc Afficher les détails d'une assurance
      */
-    public function show($id)
+    public function show(int $id): JsonResponse
     {
         try {
             $assureur = Assureur::with([
                 'quotation',
                 'assureurPrincipal',
-            ])
-                ->where('id', $id)
-                ->first();
+            ])->find($id);
 
             if (!$assureur) {
                 return response()->json([
@@ -137,11 +136,13 @@ class AssureurController extends Controller
 
             return response()->json([
                 'data' => $assureur,
-            ], 200);
+            ]);
         } catch (\Throwable $e) {
+            report($e);
+
             return response()->json([
                 'message' => "Erreur lors de la récupération de l'assureur.",
-                'error'   => $e->getMessage(),
+                'error'   => app()->hasDebugModeEnabled() ? $e->getMessage() : null,
             ], 500);
         }
     }
@@ -160,8 +161,8 @@ class AssureurController extends Controller
                 'tel' => ['required', 'string', 'unique:assureurs,tel'],
                 'tel1' => ['nullable', 'string'],
                 'code_quotation' => ['required', 'exists:quotations,id'],
-                'Reg_com' => ['required', 'string', 'unique:assureurs,Reg_com'],
-                'num_com' => ['required', 'string', 'unique:assureurs,num_com'],
+                'Reg_com' => ['nullable', 'string', 'unique:assureurs,Reg_com'],
+                'num_com' => ['nullable', 'string', 'unique:assureurs,num_com'],
                 'bp' => ['nullable', 'string'],
                 'fax' => ['nullable', 'string'],
                 'code_type' => ['required', 'string', Rule::enum(AssureurType::class)],
@@ -236,8 +237,8 @@ class AssureurController extends Controller
                 'tel' => ['required', 'string', Rule::unique('assureurs', 'tel')->ignore($assureur->id)],
                 'tel1' => ['nullable', 'string'],
                 'code_quotation' => ['required', 'exists:quotations,id'],
-                'Reg_com' => ['required', 'string', Rule::unique('assureurs', 'Reg_com')->ignore($assureur->id)],
-                'num_com' => ['required', 'string', Rule::unique('assureurs', 'num_com')->ignore($assureur->id)],
+                'Reg_com' => ['nullable', 'string', Rule::unique('assureurs', 'Reg_com')->ignore($assureur->id)],
+                'num_com' => ['nullable', 'string', Rule::unique('assureurs', 'num_com')->ignore($assureur->id)],
                 'bp' => ['nullable', 'string'],
                 'fax' => ['nullable', 'string'],
                 'code_type' => ['required', 'string', Rule::enum(AssureurType::class)],
